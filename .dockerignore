@@ -1,0 +1,17 @@
+**
+!requirements.txt
+!backend/
+!backend/**/*.py
+!web/
+!web/app/
+!web/app/**
+!web/*.json
+!web/*.mjs
+!web/public/
+!web/public/*.webp
+web/out
+web/node_modules
+web/.next
+web/public/pdf
+backend/__pycache__
+

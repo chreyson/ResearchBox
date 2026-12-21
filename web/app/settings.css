@@ -1,0 +1,400 @@
+.modal.providerModal {
+  width: min(828px, 94vw);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  max-height: 92dvh;
+}
+.settingsHeader,
+.vendorHeading,
+.providerActions,
+.privacy,
+.vendorLabel,
+.modelRow,
+.modelId,
+.presets,
+.modelPicker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.settingsHeader,
+.vendorHeading {
+  justify-content: space-between;
+}
+.settingsHeader {
+  border-bottom: 1px solid var(--line);
+  padding: 18px 65px 18px 25px;
+}
+.logLink,
+.crumb,
+.privacy,
+.subline,
+.presets {
+  color: #777772;
+  font-size: 13px;
+}
+.logLink svg,
+.crumb svg,
+.privacy svg,
+.providerModal .icon svg,
+.providerModal button svg {
+  width: 16px;
+  height: 16px;
+}
+.providerLayout {
+  display: grid;
+  grid-template-columns: 214px minmax(0, 1fr);
+  min-height: 0;
+  overflow: auto;
+  flex: 1;
+}
+.providers {
+  background: #fafaf9;
+  border-right: 1px solid var(--line);
+  padding: 21px 12px;
+  min-width: 0;
+  overflow: auto;
+}
+.vendorLabel {
+  font-size: 13px;
+  font-weight: 600;
+  color: #777671;
+  padding: 3px 10px 14px;
+}
+.vendorLabel span {
+  font-size: 12px;
+  font-weight: 500;
+  color: #969590;
+}
+.vendor,
+.addVendor {
+  width: 100%;
+  border-radius: 10px;
+  justify-content: flex-start;
+  padding: 10px;
+  gap: 10px;
+  text-align: left;
+  margin-bottom: 4px;
+}
+.vendor:hover,
+.addVendor:hover {
+  background: #f3f1ed;
+}
+.vendorIcon {
+  display: grid;
+  place-items: center;
+  background: #fff;
+  border: 1px solid #e7e5e1;
+  border-radius: 9px;
+  width: 33px;
+  height: 33px;
+  font-size: 16px;
+  font-weight: 650;
+  flex: none;
+}
+.vendorText,
+.modelMeta {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+.vendorText b,
+.modelMeta b,
+.modelPicker span,
+.crumb {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.vendorText small {
+  font-size: 12px;
+  color: #85847f;
+}
+.vendor i {
+  width: 7px;
+  height: 7px;
+  background: #399768;
+  border-radius: 50%;
+}
+.vendor.selectedVendor,
+.addVendor.on {
+  color: #dc521e;
+  background: #ffede3;
+}
+.selectedVendor .vendorIcon {
+  background: white;
+  border-color: #ffd5bf;
+}
+.addVendor {
+  margin-top: 6px;
+  font-size: 13px;
+  font-weight: 550;
+  padding-left: 17px;
+}
+.providerBody {
+  padding: 25px 28px;
+  min-width: 0;
+  min-height: min(310px, 52dvh);
+  overflow: auto;
+}
+.providerBody h3 {
+  font-size: 18px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.providerBody .subline {
+  margin: 5px 0 0;
+  overflow-wrap: anywhere;
+}
+.subline.endpoint {
+  font-family: monospace;
+  font-size: 12px;
+}
+.presets {
+  margin-top: 18px;
+  flex-wrap: wrap;
+  gap: 7px;
+  font-size: 12px;
+}
+.presets button {
+  background: #f6f6f5;
+  color: #494844;
+  padding: 6px 10px;
+  border-radius: 7px;
+}
+.providerBody form {
+  margin-top: 20px;
+  gap: 16px;
+}
+.providerBody .btn {
+  height: 35px;
+  padding: 0 12px;
+}
+.providerActions {
+  margin-top: 6px;
+}
+.providerActions .removeVendor {
+  color: #ba4321;
+  font-size: 13px;
+}
+.privacy {
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  padding: 15px 24px;
+  flex: none;
+}
+.crumb {
+  font-weight: 500;
+  margin-bottom: 12px;
+  max-width: 100%;
+}
+.modelId {
+  align-items: flex-end;
+}
+.modelId label {
+  flex: 1;
+  min-width: 0;
+}
+.modelId .btn {
+  height: 41px;
+}
+
+.modelsTitle {
+  border-top: 1px solid var(--line);
+  margin: 22px 0 5px;
+  padding-top: 18px;
+}
+.modelRow {
+  padding: 15px 0;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.modelMeta b {
+  font-size: 14px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.modelRow .btn {
+  height: 29px;
+  font-size: 12px;
+  padding-inline: 11px;
+}
+.modelRow .icon {
+  width: 30px;
+  height: 30px;
+}
+.enabled {
+  display: flex;
+  align-items: center;
+  color: #288460;
+  gap: 3px;
+  font-size: 12px;
+  padding-inline: 3px;
+  white-space: nowrap;
+}
+.enabled svg {
+  width: 15px;
+  height: 15px;
+}
+.noModels {
+  width: 100%;
+  padding: 33px 12px;
+  color: #83817d;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  margin-top: 14px;
+}
+.providerNotice {
+  color: #24815c;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  margin-top: 16px;
+}
+.providerNotice.warning {
+  color: #c8421c;
+}
+.modelPicker {
+  position: relative;
+  gap: 6px;
+  font-size: 12px;
+  color: #6a6966;
+  min-width: 0;
+  max-width: 75%;
+  cursor: pointer;
+}
+.modelPicker select {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  width: 100%;
+  height: 100%;
+}
+.modelPicker svg {
+  width: 15px;
+  height: 15px;
+}
+.modelPicker span {
+  font-weight: 500;
+}
+.modelPicker:hover,
+.modelPicker:focus-within {
+  color: var(--accent);
+}
+.searchFoot .modelPicker {
+  max-width: 32%;
+}
+.searchFoot .modes,
+.searchFoot .src {
+  flex: none;
+}
+.providerBody .log p {
+  display: block;
+}
+@media (max-width: 820px) {
+  .providerLayout {
+    grid-template-columns: 176px minmax(0, 1fr);
+  }
+  .providerBody {
+    padding: 20px;
+  }
+  .searchFoot:has(.modelPicker) {
+    flex-wrap: wrap;
+  }
+  .searchFoot .modelPicker {
+    order: 4;
+    max-width: 100%;
+    width: 100%;
+  }
+  .searchFoot .small {
+    max-width: 65px;
+  }
+}
+@media (max-width: 650px) {
+  .providerLayout {
+    display: block;
+  }
+  .providers {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 9px 12px;
+    overflow-x: auto;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .vendorLabel,
+  .vendorIcon {
+    display: none;
+  }
+  .vendor,
+  .addVendor {
+    margin: 0;
+    width: auto;
+    padding: 6px 10px;
+    flex: none;
+    white-space: nowrap;
+    max-width: 170px;
+  }
+  .vendorText {
+    gap: 0;
+  }
+  .vendorText b {
+    font-size: 13px;
+  }
+  .vendorText small {
+    font-size: 11px;
+  }
+  .providerBody {
+    min-height: 0;
+    padding: 17px;
+  }
+  .settingsHeader {
+    padding-left: 17px;
+  }
+  .modelRow {
+    flex-wrap: wrap;
+  }
+  .modelMeta {
+    flex-basis: 100%;
+  }
+
+  .providerBody form {
+    gap: 12px;
+  }
+  .providerBody .btn {
+    padding: 0 8px;
+  }
+  .providerActions {
+    gap: 6px;
+  }
+  .providerBody .settings label,
+  .providerActions button,
+  .modelId button {
+    font-size: 12px;
+  }
+  .privacy {
+    padding: 10px 17px;
+  }
+  .presets {
+    gap: 4px;
+  }
+  .presets button {
+    padding: 5px 7px;
+  }
+}
+@media (max-width: 570px) {
+  .searchFoot:has(.small) {
+    flex-wrap: wrap;
+  }
+  .searchFoot > .small {
+    order: 4;
+    width: 100%;
+    justify-content: flex-start;
+    max-width: none;
+  }
+}

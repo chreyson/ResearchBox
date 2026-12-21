@@ -1,0 +1,54 @@
+x-app: &app
+  build: .
+  image: researchbox:local
+  environment:
+    DATABASE_URL: postgresql+psycopg://research:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db/research
+    REDIS_URL: redis://redis:6379/0
+    MASTER_KEY: ${MASTER_KEY:-}
+    S2_API_KEY: ${S2_API_KEY:-}
+    OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
+  volumes:
+    - files:/data
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  restart: unless-stopped
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: research
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: research
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "research"]
+      interval: 4s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+    volumes:
+      - jobs:/data
+    healthcheck:
+      test: ["CMD","redis-cli","ping"]
+      interval: 4s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+  app:
+    <<: *app
+    ports: ["127.0.0.1:8765:8765"]
+  worker:
+    <<: *app
+    command: ["rq", "worker", "--url", "redis://redis:6379/0", "default"]
+volumes:
+  database:
+  files:
+  jobs:
+

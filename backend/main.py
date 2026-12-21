@@ -1,0 +1,575 @@
+import logging
+import os
+import time
+from contextlib import asynccontextmanager
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Annotated, Literal
+from urllib.parse import urlsplit
+
+from fastapi import (
+    APIRouter,
+    Depends,
+    FastAPI,
+    Form,
+    HTTPException,
+    Request,
+    UploadFile,
+)
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field, ValidationError
+from redis.exceptions import RedisError
+from sqlalchemy import or_, text
+from sqlalchemy.orm import Session
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from . import ai, sources, reading, store, storage
+from . import documents as docs
+from .store import (
+    DB,
+    ROOT,
+    Call,
+    Paper,
+    Provider,
+    Recommendations,
+    cipher,
+    identity,
+    setup,
+)
+
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    setup()
+    with DB.begin() as db:
+        for p in db.query(Paper).filter_by(status="downloading"):
+            if not os.getenv("REDIS_URL") or time.time() - p.updated > 360:
+                p.status, p.error = "failed", "上次下载中断，请重试"
+    yield
+
+
+app = FastAPI(title="ResearchBox", lifespan=lifespan)
+app.add_middleware(
+    TrustedHostMiddleware,
+    allowed_hosts=[
+        "127.0.0.1",
+        "localhost",
+        "[::1]",
+        *os.environ.get("ALLOWED_HOSTS", "").split(","),
+    ],
+)
+api = APIRouter(prefix="/api")
+
+
+@app.middleware("http")
+async def guard(req: Request, call_next):
+    origin = req.headers.get("origin")
+    if req.url.path.startswith("/api/") and (
+        (
+            origin
+            and urlsplit(origin).netloc != req.headers.get("host")
+            and origin != os.getenv("DEV_ORIGIN")
+        )
+        or req.headers.get("sec-fetch-site") == "cross-site"
+    ):
+        return JSONResponse({"detail": "拒绝跨站访问"}, 403)
+    response = await call_next(req)
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    if req.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid(request, exc):
+    err = exc.errors()[0]
+    return JSONResponse({"detail": "请检查输入字段 " + str(err["loc"][-1])}, 422)
+
+
+def session():
+    with DB() as db:
+        yield db
+
+
+Database = Annotated[Session, Depends(session)]
+
+
+def require(db, cls, pk):
+    item = db.get(cls, pk)
+    if not item:
+        raise HTTPException(404, "记录不存在")
+    return item
+
+
+class Search(BaseModel):
+    q: str = Field(min_length=1, max_length=500)
+    sources: list[str] = []
+    ai: bool = False
+
+
+@api.post("/search")
+def search(req: Search, db: Database):
+    q = req.q.strip()
+    if not q:
+        raise HTTPException(422, "请输入关键词")
+    provider = ai.current(db) if req.ai else None
+    terms = ai.expand(provider, q) if provider else [q]
+    rows, warnings = sources.search(terms, req.sources)
+    if provider:
+        try:
+            ai.reason(provider, q, rows)
+        except HTTPException as e:
+            warnings["AI"] = e.detail
+        for p in rows:
+            if not p.get("reason"):
+                matches = [
+                    t
+                    for t in terms
+                    if any(
+                        w.lower() in (p["title"] + " " + p["abstract"]).lower()
+                        for w in t.split()
+                    )
+                ]
+                p["reason"] = "检索匹配 · " + " / ".join(matches or terms)
+    return {"items": rows, "warnings": warnings, "terms": terms}
+
+
+class ResearchProfile(BaseModel):
+    profile: str = Field(min_length=1, max_length=2000)
+    days: Literal[7, 30, 90] = 30
+
+
+@api.get("/recommendations")
+def recommendations(db: Database):
+    saved = db.get(Recommendations, 1)
+    return saved.feed if saved else None
+
+
+@api.post("/recommendations")
+def recommend(req: ResearchProfile, db: Database):
+    profile = req.profile.strip()
+    if not profile:
+        raise HTTPException(422, "请先描述你的研究情况")
+    target = ai.current(db)
+    db.rollback()  # Release the connection while calling external services.
+    end = date.today()
+    start = end - timedelta(days=req.days - 1)
+    queries = ai.expand(target, profile, personalized=True)
+    rows, warnings = sources.search(queries, [], period=(start, end))
+    if not rows and warnings:
+        unavailable = "、".join(warnings)
+        raise HTTPException(
+            502,
+            f"未检索到符合日期的论文，{unavailable} 部分请求失败。请稍后重试或扩大时间范围。",
+        )
+    ai.reason(target, profile, rows, personalized=True)
+    if not rows:
+        raise HTTPException(
+            404, f"近 {req.days} 天未找到匹配的论文，请尝试扩大时间范围或调整研究描述。"
+        )
+    feed = {
+        "profile": profile,
+        "days": req.days,
+        "terms": queries,
+        "warnings": warnings,
+        "items": sorted(rows, key=lambda item: item["date"], reverse=True),
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+        "updated": time.time(),
+    }
+    db.merge(Recommendations(id=1, feed=feed))
+    db.commit()
+    return feed
+
+
+@api.get("/providers")
+def providers(db: Database):
+    return [p.view() for p in db.query(Provider).order_by(Provider.active.desc())]
+
+
+@api.post("/providers")
+def save(req: ai.Config, db: Database):
+    p = require(db, Provider, req.id) if req.id else Provider(secret="")
+    if (
+        req.id
+        and p.secret
+        and not req.key
+        and (p.options["base"] != req.base or p.options["kind"] != req.kind)
+    ):
+        raise HTTPException(422, "更改接口后请重新输入密钥，以免误发到其他服务")
+    profile = p.profile if req.id else {"models": [], "model": ""}
+    name = req.name.strip()
+    if not name and req.model:
+        name = profile.get("name") or urlsplit(req.base).hostname
+    if not name:
+        raise HTTPException(422, "请填写厂商名称")
+    p.options = {**profile, "name": name, "kind": req.kind, "base": req.base}
+    if req.key:
+        p.secret = cipher().encrypt(req.key.encode()).decode()
+    if req.model is not None:
+        # Backwards-compatible single-model save. Keep any other models intact.
+        if not req.model.strip():
+            raise HTTPException(422, "模型名称不能为空")
+        edit = ai.ModelEdit(**req.model_dump(), previous=profile["model"])
+        update_model(
+            p,
+            edit,
+            req.model_dump(
+                include={"temperature", "context", "timeout"}, exclude_unset=True
+            ),
+        )
+        db.query(Provider).update({Provider.active: False})
+        p.active = True
+    db.add(p)
+    db.commit()
+    return p.view()
+
+
+def update_model(p: Provider, req: ai.ModelEdit, legacy: dict | None = None):
+    profile = p.profile
+    existing = {m["model"]: m for m in profile["models"]}
+    if req.previous and req.previous not in existing:
+        raise HTTPException(404, "模型已被删除")
+    if req.model != req.previous and req.model in existing:
+        raise HTTPException(409, "该厂商下已有这个模型")
+    model = {**existing.get(req.previous, {}), **(legacy or {}), "model": req.model}
+    items = [model if m["model"] == req.previous else m for m in profile["models"]]
+    if not req.previous:
+        items.append(model)
+    current = profile["model"]
+    if not current or current == req.previous:
+        current = req.model
+    p.options = {**profile, "models": items, "model": current}
+
+
+@api.get("/providers/{pid}/catalog")
+def catalog(pid: str, db: Database):
+    return ai.catalog(require(db, Provider, pid))
+
+
+@api.post("/providers/{pid}/models")
+def save_model(pid: str, req: ai.ModelEdit, db: Database):
+    p = require(db, Provider, pid)
+    initial = not p.profile["models"]
+    update_model(p, req)
+    if initial and not db.query(Provider).filter_by(active=True).first():
+        p.active = True
+    db.commit()
+    return p.view()
+
+
+@api.post("/providers/{pid}/models/remove")
+def remove_model(pid: str, req: ai.ModelChoice, db: Database):
+    p = require(db, Provider, pid)
+    ai.resolve(p, req.model)
+    profile = p.profile
+    models = [m for m in profile["models"] if m["model"] != req.model]
+    selected = profile["model"]
+    if selected == req.model:
+        p.active = False
+        selected = models[0]["model"] if models else ""
+    p.options = {**profile, "models": models, "model": selected}
+    db.commit()
+    return p.view()
+
+
+@api.post("/providers/{pid}/activate")
+def activate(pid: str, db: Database, req: ai.ModelChoice | None = None):
+    p = require(db, Provider, pid)
+    target = ai.resolve(p, req.model if req else "")
+    db.query(Provider).update({Provider.active: False})
+    p.options = {**p.profile, "model": target.options["model"]}
+    p.active = True
+    db.commit()
+    return p.view()
+
+
+@api.delete("/providers/{pid}")
+def remove(pid: str, db: Database):
+    p = require(db, Provider, pid)
+    db.delete(p)
+    db.commit()
+    return {"ok": True}
+
+
+@api.post("/providers/{pid}/test")
+def test_provider(pid: str, db: Database, req: ai.ModelChoice | None = None):
+    p = require(db, Provider, pid)
+    ai.generate(ai.resolve(p, req.model if req else ""), "Reply OK only.", "连接测试")
+    return {"ok": True}
+
+
+@api.get("/calls")
+def calls(db: Database):
+    return [
+        dict(c.info, created=c.created)
+        for c in db.query(Call).order_by(Call.id.desc()).limit(50)
+    ]
+
+
+@api.get("/papers")
+def library(db: Database, q: str = ""):
+    query = db.query(Paper).order_by(Paper.updated.desc())
+    if q.strip():
+        match = Paper.index_text.icontains(q.strip(), autoescape=True)
+        if store.engine.dialect.name == "postgresql":
+            match = or_(
+                match,
+                text(
+                    "to_tsvector('simple',index_text) @@ plainto_tsquery('simple',:term)"
+                ).bindparams(term=q),
+            )
+        query = query.filter(
+            or_(
+                match,
+                Paper.info.cast(Paper.notes.type).icontains(q, autoescape=True),
+                Paper.notes.icontains(q, autoescape=True),
+            )
+        )
+    return [p.view() for p in query]
+
+
+@api.get("/export")
+def export(db: Database):
+    return JSONResponse(
+        [p.view(True) for p in db.query(Paper)],
+        headers={"Content-Disposition": "attachment; filename=researchbox.json"},
+    )
+
+
+class Import(BaseModel):
+    paper: sources.Work | None = None
+    link: str = Field(default="", max_length=2048)
+    favorite: bool = False
+    queued: bool = True
+
+
+@api.post("/papers/import")
+def add(req: Import, db: Database):
+    if req.paper:
+        item = req.paper.model_dump()
+    else:
+        q = req.link.strip()
+        if not q:
+            raise HTTPException(422, "请输入 DOI、来源编号或链接")
+        if sources.identifier(q)[1]:
+            rows, _ = sources.search([q], [])
+            if not rows:
+                raise HTTPException(404, "未找到文献，请检查编号或稍后再试")
+            item = rows[0]
+        elif q.startswith(("http://", "https://")):
+            try:
+                item = docs.from_link(q)
+            except (ValueError, ValidationError) as exc:
+                raise HTTPException(422, "链接格式无效") from exc
+        else:
+            raise HTTPException(
+                422, "无法识别，请使用 DOI、arXiv 编号、PMID:编号或论文链接"
+            )
+    ks = sources.keys(item)
+    p = next((p for p in db.query(Paper) if ks & sources.keys(p.info)), None)
+    if p:
+        p.info = sources.combine(p.info, item)
+        p.favorite |= req.favorite
+        p.queued |= req.queued
+    else:
+        p = Paper(info=item, favorite=req.favorite, queued=req.queued)
+        db.add(p)
+    db.commit()
+    return p.view(True)
+
+
+@api.post("/papers/upload")
+def upload(file: UploadFile, paper_id: str = Form("")):
+    data = file.file.read(docs.MAX_FILE + 1)
+    if len(data) > docs.MAX_FILE:
+        raise HTTPException(413, "文件超过 50 MB")
+    try:
+        return docs.attach(data, Path(file.filename or "论文.pdf").stem, paper_id)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
+@api.get("/papers/{pid}")
+def detail(pid: str, db: Database):
+    return require(db, Paper, pid).view(True)
+
+
+@api.delete("/papers/{pid}")
+def delete_paper(pid: str, db: Database):
+    p = require(db, Paper, pid)
+    if p.status == "downloading" and time.time() - p.updated <= 360:
+        raise HTTPException(409, "全文正在下载，请稍后再删除")
+    path = store.PDF / (p.digest + ".pdf") if p.digest else None
+    # Claim the same version before moving the PDF. A concurrent attach must not
+    # leave an unreferenced document or remove the newly attached file.
+    removed = (
+        db.query(Paper)
+        .filter_by(id=pid, updated=p.updated, digest=p.digest, status=p.status)
+        .delete(synchronize_session=False)
+    )
+    if not removed:
+        raise HTTPException(409, "文献状态已变更，请刷新后重试")
+    staged = None
+    if path:
+        try:
+            staged = path.rename(store.PDF / (identity() + ".deleting"))
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            raise HTTPException(
+                409, "无法移除 PDF，请关闭占用文件的程序后重试"
+            ) from exc
+    try:
+        db.commit()
+    except Exception:
+        if staged:
+            staged.replace(path)
+        raise
+    if staged:
+        try:
+            staged.unlink(missing_ok=True)
+        except OSError:
+            logger.warning("Pending PDF cleanup: %s", staged.name)
+            return {"ok": True, "warning": "记录已删除，但本地 PDF 临时文件未能清理"}
+    return {"ok": True}
+
+
+class Change(BaseModel):
+    page: int | None = Field(default=None, ge=1)
+    favorite: bool | None = None
+    queued: bool | None = None
+
+
+@api.patch("/papers/{pid}")
+def change(pid: str, req: Change, db: Database):
+    p = require(db, Paper, pid)
+    if req.page and req.page > p.count:
+        raise HTTPException(422, "页码超出范围")
+    for k, v in req.model_dump(exclude_none=True).items():
+        setattr(p, k, v)
+    db.commit()
+    return p.view()
+
+
+@api.post("/papers/{pid}/download")
+def download(pid: str, db: Database):
+    p = require(db, Paper, pid)
+    if not p.info["pdf"]:
+        raise HTTPException(422, "暂无公开 PDF，请上传全文")
+    if not p.digest and (p.status != "downloading" or time.time() - p.updated > 360):
+        p.status, p.error = "downloading", ""
+        db.commit()
+        try:
+            docs.enqueue(pid)
+        except (RedisError, OSError, RuntimeError, ValueError) as exc:
+            logger.warning("Queue failed (%s)", type(exc).__name__)
+            p.status, p.error = "failed", "后台队列不可用，请稍后重试"
+            db.commit()
+    return p.view(True)
+
+
+@api.get("/papers/{pid}/document")
+def document(pid: str, db: Database):
+    p = require(db, Paper, pid)
+    if not p.digest:
+        raise HTTPException(404, "未导入 PDF")
+    return FileResponse(
+        store.PDF / (p.digest + ".pdf"),
+        media_type="application/pdf",
+        filename=pid + ".pdf",
+        content_disposition_type="inline",
+    )
+
+
+@api.get("/papers/{pid}/text")
+def pages(pid: str, db: Database):
+    p = require(db, Paper, pid)
+    pages = [""] * p.count
+    for c in p.chunks:
+        pages[c["page"] - 1] += c["text"] + "\n"
+    return pages
+
+
+class Note(BaseModel):
+    notes: str = Field(max_length=200000)
+
+
+@api.post("/papers/{pid}/notes")
+def note(pid: str, req: Note, db: Database):
+    p = require(db, Paper, pid)
+    p.notes = req.notes
+    db.commit()
+    return {"ok": True}
+
+
+class Mark(BaseModel):
+    id: str = ""
+    page: int = Field(ge=1)
+    text: str = Field(max_length=20000, min_length=1)
+    rects: list[tuple[float, float, float, float]] = Field(
+        min_length=1, max_length=1000
+    )
+    comment: str = Field(default="", max_length=10000)
+
+
+@api.post("/papers/{pid}/highlights")
+def mark(pid: str, req: Mark, db: Database):
+    p = require(db, Paper, pid)
+    if req.page > p.count or any(not 0 <= v <= 1 for rect in req.rects for v in rect):
+        raise HTTPException(422, "高亮位置无效")
+    req.id = req.id or identity()
+    p.marks = [m for m in p.marks if m["id"] != req.id] + [req.model_dump()]
+    db.commit()
+    return p.marks
+
+
+@api.delete("/papers/{pid}/highlights/{mid}")
+def unmark(pid: str, mid: str, db: Database):
+    p = require(db, Paper, pid)
+    p.marks = [m for m in p.marks if m["id"] != mid]
+    db.commit()
+    return p.marks
+
+
+@api.get("/papers/{pid}/conversations")
+def history(pid: str, db: Database):
+    return require(db, Paper, pid).history
+
+
+@api.post("/papers/{pid}/selection-chat")
+@api.post("/papers/{pid}/chat")
+def chat(pid: str, req: ai.Question, db: Database):
+    p = require(db, Paper, pid)
+    message = ai.answer(ai.current(db), p, req)
+    db.refresh(p)
+    p.history = p.history + [message]
+    db.commit()
+    return message
+
+
+@api.post("/papers/{pid}/agent")
+def read_paper(pid: str, req: ai.Question, db: Database):
+    paper=require(db,Paper,pid)
+    target=ai.current(db)
+    if not req.question.strip():
+        raise HTTPException(422,"请输入问题")
+    if not paper.chunks:
+        raise HTTPException(422,"没有可提取的正文，扫描件暂不支持 AI 阅读")
+    if req.page>paper.count:
+        raise HTTPException(422,"页码不存在")
+    db.expunge(paper)
+    db.rollback()
+    return StreamingResponse(reading.run(paper,target,req),media_type="application/x-ndjson",headers={"X-Accel-Buffering":"no"})
+
+
+app.include_router(api)
+app.include_router(storage.router, prefix="/api")
+app.add_middleware(storage.MigrationGate)
+if (ROOT / "web/out").exists():
+    app.mount("/", StaticFiles(directory=ROOT / "web/out", html=True), name="web")

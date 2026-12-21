@@ -1,0 +1,104 @@
+export type Work = {
+  title: string;
+  authors: string[];
+  abstract: string;
+  year: number | null;
+  doi: string;
+  arxiv: string;
+  pmid: string;
+  url: string;
+  pdf: string;
+  sources: string[];
+  venue: string;
+  citations: number | null;
+  date?: string;
+  reason?: string;
+  id?: string;
+};
+export type Mark = {
+  id: string;
+  page: number;
+  rects: number[][];
+  text: string;
+  comment: string;
+};
+export type Chat = {
+  question: string;
+  answer: string;
+  selection: string;
+  page: number;
+  refs: number[];
+  context_pages: number[];
+  provider?: string;
+  model: string;
+};
+export type Paper = Work & {
+  id: string;
+  updated: number;
+  status: string;
+  error: string;
+  queued: boolean;
+  favorite: boolean;
+  count: number;
+  page: number;
+  notes: string;
+  marks: Mark[];
+  history: Chat[];
+  has_notes: boolean;
+};
+export type Provider = {
+  id: string;
+  kind: "openai" | "anthropic" | "google";
+  model: string;
+  base: string;
+  masked: string;
+  active: boolean;
+  name: string;
+  models: ModelConfig[];
+};
+export type ModelConfig = {
+  model: string;
+};
+export type Result = {
+  items: Work[];
+  warnings: Record<string, string>;
+  terms: string[];
+};
+export const sources = [
+  "OpenAlex",
+  "Crossref",
+  "arXiv",
+  "PubMed",
+  "Semantic Scholar",
+];
+export async function api<T>(
+  path: string,
+  data?: unknown,
+  method?: string,
+): Promise<T> {
+  const form = data instanceof FormData;
+  const r = await fetch("/api" + path, {
+    method: method || (data ? "POST" : "GET"),
+    headers: form ? {} : { "Content-Type": "application/json" },
+    body: form ? data : JSON.stringify(data),
+  });
+  if (!r.ok) {
+    const error = await r.json().catch(() => ({}));
+    throw Error(error.detail || "服务请求失败 " + r.status);
+  }
+  return r.json();
+}
+export function same(a: Work, b: Work) {
+  return Boolean(
+    (a.id && a.id === b.id) ||
+    (a.doi && a.doi.toLowerCase() === b.doi.toLowerCase()) ||
+    (a.arxiv &&
+      a.arxiv.replace(/v\d+$/, "") === b.arxiv.replace(/v\d+$/, "")) ||
+    (a.pmid && a.pmid === b.pmid) ||
+    (a.url && a.url === b.url) ||
+    (a.authors[0] &&
+      b.authors[0] &&
+      a.title.toLowerCase() === b.title.toLowerCase() &&
+      a.authors[0].toLowerCase() === b.authors[0].toLowerCase()),
+  );
+}

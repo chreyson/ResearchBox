@@ -1,0 +1,101 @@
+# ResearchBox
+
+个人使用的中文论文检索与 PDF 阅读工作台。Next.js 静态前端与 FastAPI 使用同一个本地地址。首次使用可以直接搜索、上传、阅读和做笔记，AI 功能需要在「模型设置」里配置服务。
+
+## Windows 本机启动
+
+使用 Python 3.11 或 3.12、Node.js 24 和 npm。在项目根目录运行以下命令。
+
+~~~powershell
+.\start.ps1
+~~~
+
+打开 [ResearchBox](http://127.0.0.1:8765)。按 Ctrl+C 停止。首次启动会安装依赖并构建前端。前端源码或依赖变更后运行 `./start.ps1 -Build`。端口可通过 `-Port 8767` 修改。
+
+在已有虚拟环境和构建产物时，也可直接运行以下命令。
+
+~~~powershell
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8765
+~~~
+
+macOS 和 Linux 的启动步骤如下。
+
+~~~sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+(cd web && npm ci && npm run build)
+.venv/bin/python -m uvicorn backend.main:app --host 127.0.0.1 --port 8765
+~~~
+
+## 使用
+
+- **发现论文** 支持关键词、标题、DOI、arXiv 编号、`PMID:12345`、OpenAlex W 编号、Semantic Scholar 40 位论文 ID。普通检索会并发访问所选来源，标识符检索会直达对应数据库。每个来源每个检索词最多取前 12 篇，缓存 15 分钟。年份、来源和 PDF 筛选作用于已返回的结果。
+- **精选论文** 在首页描述你的研究方向、阶段和具体需求，选择近 7、30（默认）或 90 天，点击「生成推荐」。当前模型提取检索词，工作台向五个来源发起请求，排除没有完整日期、过期或未来的记录，去重后由模型从前 10 个候选中选出相关论文并解释原因。按时间从新到旧展示，Crossref 使用在线发表日期，arXiv 使用首次提交日期。推荐基于来源收录和可用性，无法保证覆盖全部新论文。
+- 研究描述会发送给当前模型，检索词会发送给学术数据库。成功后描述和结果保存在本地数据库。可随时「编辑研究情况」或「更新推荐」。更新时重新检索，失败时保留上次结果。打开页面不会自动调用模型。
+- **删除文献** 在「我的文献库」点击论文右侧的垃圾桶并确认。会删除应用内的 PDF 副本、笔记、高亮、阅读记录和对话，同时从队列与收藏移除。操作不可撤销，原始文件及已有备份不变。正在下载时请等下载结束。论文仍可能出现在公开搜索和精选推荐里。
+- **AI 搜索** 将问题改写为两个英文检索式，按标题、摘要、来源和可用全文初排，模型再对前 10 个候选排序并说明理由。其余结果标示检索词匹配。模型排序失败时仍保留数据库结果。部分数据库可能限流，可在根目录的 .env 配置 OPENALEX_API_KEY 和 S2_API_KEY。
+- **导入论文** 可输入论文编号、网页或 PDF 链接，也可拖入本机 PDF。网页导入读取标准 citation 元数据。没有公开 PDF 时，可在详情里上传有权使用的文件。网络下载仅访问公网、校验每次重定向并限制文件为 50 MB。最多支持 1200 页，受密码保护的 PDF 需先自行解锁。
+- **阅读** 支持缩放、页码、正文搜索、选区解释与翻译、带批注的高亮、自动保存的笔记和对话。选区限定在单页。阅读进度和高亮按 PDF 实际页序保存。扫描件可以显示，暂未接入 OCR。回答引用的页码会校验是否来自提供给模型的片段，但仍需自行核对论断。模型没有明确标注页码时，只列出检索参考页。
+- **数据位置** 默认使用 data/library.db 和 data/pdf/。最近搜索保存在浏览器本地，可在侧栏历史中清除。工作台按单用户设计，没有登录鉴权。请保持本地访问，避免将端口直接暴露到公网。
+
+## 自定义 API
+
+1. 在「模型设置」点击「添加厂商」，填写厂商名称、接口协议、Base URL 和 API Key。不同网关、不同账号可以分别建立厂商。
+2. 保存厂商后，手动输入厂商提供的模型名称 或点击「获取模型列表」。模型列表由对应厂商提供，部分网关不支持此功能。添加模型只需名称。
+3. 在同一厂商下反复点击「添加模型」可共用一套密钥。模型旁的插头按钮会发起测试请求，测试不会切换当前模型。
+4. 尚无启用模型时，添加厂商的首个模型会自动启用。以后可在列表点「启用」，也可以在 AI 搜索或阅读器的分组菜单切换。切换会同时影响后续 AI 搜索和阅读请求。移除正在使用的模型或厂商后需要重新选择。
+   
+旧版配置按原记录分别显示为单模型厂商，名称默认取接口域名，避免混用不同账号的密钥。
+
+| 协议 | Base URL 示例 | 自动拼接的路径 |
+| --- | --- | --- |
+| OpenAI 兼容 | https://api.openai.com/v1 | /chat/completions |
+| Anthropic | https://api.anthropic.com/v1 | /messages |
+| Google Gemini | https://generativelanguage.googleapis.com/v1beta | /models/{model}:generateContent |
+| 本地 OpenAI 兼容模型 | http://127.0.0.1:11434/v1 | /chat/completions |
+
+远端地址需用 HTTPS。本地免密服务可不填 Key。模型名称按服务商提供的 ID 填写，Base URL 需包含版本前缀。连接测试和 AI 操作可能产生服务费用。选择外部模型时，问题、检索候选信息或相关论文片段与部分历史会发送给该模型。普通搜索会将关键词发送给学术数据库。自有模型可避免把论文内容发往外部模型服务。
+
+后端使用 Fernet 加密模型密钥。主密钥由 MASTER_KEY 提供，未配置时首次启动生成 data/master.key。请限制数据目录的访问权限，能同时读取数据库和主密钥的人可以解密凭据。调用记录保留模型、任务、时间、用量及脱敏错误。导出的文献库 JSON 不含密钥或 PDF。
+
+## Docker Compose
+
+复制 .env.example 为 .env，设置随机的 POSTGRES_PASSWORD，建议使用 32 字节随机十六进制字符串。可以使用下面的命令生成。已有数据库请保持密码一致。
+
+~~~sh
+python -c "import secrets; print(secrets.token_hex(32))"
+docker compose up -d --build
+docker compose ps
+docker compose logs -f app worker
+~~~
+
+同样访问 http://127.0.0.1:8765 。Compose 使用独立的 PostgreSQL 16、pgvector 扩展、Redis 和 RQ worker。静态前端由 app 提供。全文索引使用 PostgreSQL 文本检索，问答使用本地文本分段与词匹配，不调用向量服务。Docker Desktop 访问宿主机模型时使用 host.docker.internal。通过 `docker compose down` 停止服务，保留数据卷。Docker 和本机 SQLite 是两套独立数据，迁移可使用归档工具。
+
+## 备份和恢复
+
+「我的文献库」可导出元数据、笔记、高亮和对话 JSON。完整备份使用以下命令，先等下载结束并停止应用。归档包含 PDF、笔记、对话、研究描述、精选推荐及加密后的密钥，需另行保管原主密钥。只恢复自己信任的归档。
+
+~~~powershell
+.\.venv\Scripts\python.exe -m backend.archive backup library.zip
+~~~
+
+恢复前设置空的 DATA_DIR 并将原 master.key 放入该目录，或设置相同 MASTER_KEY。使用外部数据库时还需将 DATABASE_URL 指向空库。恢复过程校验 PDF 哈希和密钥，拒绝覆盖现有记录。
+
+~~~powershell
+.\.venv\Scripts\python.exe -m backend.archive restore library.zip
+~~~
+
+Compose 下，先运行 `docker compose stop app worker`。用 `docker compose run --rm app python -m backend.archive backup /data/library.zip` 生成归档，使用 `docker compose cp app:/data/library.zip ./library.zip` 复制到本机。若未指定 MASTER_KEY，另行复制 /data/master.key 并安全保管。恢复时将文件放入目标空环境的 files 卷，执行同样的 run 命令并把 backup 换成 restore。完成后运行 `docker compose up -d`。
+
+## 开发与测试
+
+FastAPI 接口说明在 [本机 API 文档](http://127.0.0.1:8765/docs)，所有业务端点使用 /api 前缀。前端热更新可将 DEV_ORIGIN 设为 http://127.0.0.1:3000 后启动后端，在 web 目录执行 `npm run dev`。
+
+~~~powershell
+uv pip install -r requirements-test.txt
+.\.venv\Scripts\python.exe -m pytest -q tests
+.\.venv\Scripts\python.exe -m tests.browser
+~~~
+
+浏览器测试需要已构建前端和本机 Chrome，也可通过 BROWSER_CHANNEL 切换浏览器。测试使用临时数据库、生成的两页 PDF 和本机模拟模型。不会修改日常文献库，也不会调用付费 API。
+
