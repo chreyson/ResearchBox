@@ -13,7 +13,9 @@ from sqlalchemy.orm import mapped_column as col
 ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / ".env")
 HOME = Path(os.getenv("DATA_DIR") or ROOT / "data").resolve()
-LOCATION = HOME / ".location"
+LOCATION = (
+    HOME / ".location" if os.getenv("DATA_DIR") else ROOT / ".researchbox-location"
+)
 DATA = HOME
 if LOCATION.exists() and not os.getenv("DATABASE_URL"):
     DATA = Path(LOCATION.read_text(encoding="utf8")).resolve()
@@ -102,12 +104,13 @@ class Provider(Base):
         # Read old single-model records and archives without changing their IDs or keys.
         o = self.options
         if "models" in o:
-            return o
+            return {"thinking": "medium", **o}
         return {
             "name": urlsplit(o["base"]).hostname or o["kind"],
             "kind": o["kind"],
             "base": o["base"],
             "model": o["model"],
+            "thinking": o.get("thinking", "medium"),
             "models": [
                 {key: o[key] for key in ("model", "temperature", "context", "timeout")}
             ],

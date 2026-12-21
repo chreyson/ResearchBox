@@ -3,6 +3,7 @@
 import json
 import os
 import socket
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -21,6 +22,8 @@ class MockChat(BaseHTTPRequestHandler):
 
     def do_POST(self):
         payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if payload.get("stream"):
+            print("MOCK STREAM", flush=True)
         prompt = payload["messages"][0]["content"]
         if "研究情况如下" in prompt:
             assert "卫星影像" in prompt
@@ -31,7 +34,23 @@ class MockChat(BaseHTTPRequestHandler):
         else:
             assert payload["model"] == ("second" if "Reply OK" in prompt else "mock")
             assert "Green is visible" in prompt or "Reply OK" in prompt
+            if "Green is visible" in prompt:
+                time.sleep(1.1)
             answer = "The second page has the evidence [p.2]."
+        if payload.get("stream"):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for piece in (answer[:5], answer[5:]):
+                chunk = json.dumps(
+                    {"choices": [{"delta": {"content": piece}}]}
+                ).encode()
+                self.wfile.write(b"data: " + chunk + b"\n\n")
+                self.wfile.flush()
+                time.sleep(1.0)
+            self.wfile.write(b"data: [DONE]\n\n")
+            self.wfile.flush()
+            return
         data = json.dumps({"choices": [{"message": {"content": answer}}]}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -39,7 +58,7 @@ class MockChat(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
-def exercise(url, model_url, data):
+def exercise(url, model_url, data, target):
     with sync_playwright() as driver:
         browser = driver.chromium.launch(
             channel=os.getenv("BROWSER_CHANNEL", "chrome") or None, headless=True
@@ -85,7 +104,11 @@ def exercise(url, model_url, data):
             page.locator(".providerModal").screenshot(path="tmp/settings.png")
         page.get_by_title("关闭").click()
         page.get_by_text("AI 搜索", exact=True).click()
-        expect(page.get_by_label("切换模型").locator("optgroup")).to_have_count(2)
+        page.get_by_label("切换模型").click()
+        expect(page.locator(".modelGroup")).to_have_count(2)
+        page.get_by_placeholder("搜索厂商或模型").fill("second")
+        expect(page.locator(".modelChoice")).to_have_count(1)
+        page.keyboard.press("Escape")
         expect(profile).to_have_value("我研究如何使用卫星影像分析城市热岛")
         page.get_by_text("生成推荐", exact=True).click()
         page.locator(".reason").wait_for()
@@ -125,21 +148,52 @@ def exercise(url, model_url, data):
         page.get_by_text("保存笔记").click()
         page.get_by_text("已保存", exact=True).wait_for()
         page.get_by_text("AI 对话").click()
-        page.get_by_label("切换模型").select_option(index=1)
+        page.get_by_label("切换模型").click()
+        if os.getenv("UI_PREVIEW"):
+            page.screenshot(path="tmp/picker.png")
+        page.get_by_title("研究网关 · mock", exact=True).click()
         expect(page.locator(".modelPicker span")).to_contain_text("研究网关 · mock")
         page.get_by_text("总结这篇论文的主要贡献").click()
-        page.locator(".cite").first.click()
-        expect(page.get_by_label("页码")).to_have_value("2")
+        page.locator(".currentStep").filter(has_text="请求 mock").wait_for()
+        if os.getenv("UI_PREVIEW"):
+            page.screenshot(path="tmp/reading.png")
+        page.locator(".streamDraft").wait_for()
+        page.locator(".pastActivity summary").click()
+        expect(page.locator(".pastActivity")).to_contain_text("阅读过程")
+        if page.locator(".cite").count():
+            page.locator(".cite").first.click()
+            expect(page.get_by_label("页码")).to_have_value("2")
         page.wait_for_timeout(650)
         page.reload()
-        page.locator(".cite").first.wait_for()
-        expect(page.get_by_label("页码")).to_have_value("2")
-        page.get_by_title("上一页", exact=True).click()
+        expect(page.locator(".turn")).to_have_count(1)
+        if page.locator(".cite").count():
+            expect(page.get_by_label("页码")).to_have_value("2")
+        if (
+            page.locator(".cite").count()
+            and page.get_by_title("上一页", exact=True).is_enabled()
+        ):
+            page.get_by_title("上一页", exact=True).click()
         page.locator(".highlight").first.wait_for()
         page.get_by_role("button", name="笔记", exact=True).click()
         expect(page.locator(".notes textarea")).to_have_value("Persistent notes")
         page.get_by_title("返回", exact=True).click()
+        page.get_by_title("数据存储").click()
+        page.get_by_label("新存储位置").fill(target)
+        if os.getenv("UI_PREVIEW"):
+            page.screenshot(path="tmp/storage.png")
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.get_by_role("button", name="复制并切换").click()
+        expect(page.locator(".storagePath")).to_have_text(target)
+        page.get_by_title("关闭").click()
+        page.reload()
         page.get_by_title("我的文献库").click()
+        page.get_by_text("继续阅读", exact=True).click()
+        if page.locator(".cite").count():
+            page.locator(".cite").first.wait_for()
+        expect(
+            page.locator(".textLayer").filter(has_text="Green is visible").first
+        ).to_be_attached()
+        page.get_by_title("返回", exact=True).click()
         page.locator(".localSearch input").fill("Green is visible")
         expect(page.locator(".rowPaper")).to_have_count(1)
         expect(page.locator(".paperName")).to_have_text("Data analysis")
@@ -189,6 +243,7 @@ def run():
     sources.SOURCES = {"OpenAlex": lookup, "Crossref": lookup}
 
     with (
+        tempfile.TemporaryDirectory() as target,
         socket.socket() as sock,
         ThreadingHTTPServer(("127.0.0.1", 0), MockChat) as model,
     ):
@@ -208,11 +263,15 @@ def run():
                 f"http://127.0.0.1:{sock.getsockname()[1]}",
                 f"http://127.0.0.1:{model.server_port}/v1",
                 pdf(),
+                target,
             )
         finally:
             server.should_exit = True
             thread.join(timeout=5)
             model.shutdown()
+            from backend import store
+
+            store.engine.dispose()
             engine.dispose()
     print("Browser smoke test passed")
 

@@ -42,7 +42,8 @@ import Storage from "./Storage";
 import Reader from "./Reader";
 const nav = ["发现论文", "我的文献库", "阅读队列", "我的收藏", "笔记与高亮"];
 const icons = [Compass, LibraryBig, Inbox, Bookmark, Highlighter];
-type Dialog = "storage" | "settings" | "import" | "details" | "history" | "delete" | null;
+type Dialog =
+  "storage" | "settings" | "import" | "details" | "history" | "delete" | null;
 function by(p: Work) {
   return p.authors.length
     ? p.authors.slice(0, 3).join(", ") + (p.authors.length > 3 ? " et al." : "")
@@ -492,26 +493,16 @@ export default function Home() {
               )}
             </div>
             <div className="railBottom">
-              <button title="数据存储" onClick={()=>modal("storage")}><HardDrive/><span>数据存储</span><ChevronRight/></button>
+              <button title="数据存储" onClick={() => modal("storage")}>
+                <HardDrive />
+                <span>数据存储</span>
+                <ChevronRight />
+              </button>
               <button onClick={() => modal("settings")} title="模型设置">
                 <Settings2 />
                 <span>模型设置</span>
                 <ChevronRight />
               </button>
-              <div className="local">
-                <div>
-                  <HardDrive />
-                </div>
-                <span>
-                  本地工作区
-                  <small>
-                    <i />{" "}
-                    {active
-                      ? active.name + " · " + active.model
-                      : "数据保存在本机"}
-                  </small>
-                </span>
-              </div>
             </div>
           </aside>
           <main>
@@ -793,9 +784,13 @@ export default function Home() {
             >
               <X />
             </button>
-            {dialog==="storage" && <Storage/>}
+            {dialog === "storage" && <Storage />}
             {dialog === "settings" && (
-              <Settings providers={providers} refresh={refresh} storage={()=>modal("storage")}/>
+              <Settings
+                providers={providers}
+                refresh={refresh}
+                storage={() => modal("storage")}
+              />
             )}
             {dialog === "delete" && record && (
               <>

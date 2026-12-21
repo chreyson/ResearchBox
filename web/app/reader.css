@@ -593,3 +593,114 @@ blockquote {
     flex-wrap: wrap;
   }
 }
+
+.activityTitle,
+.readingSteps li,
+.stepPages,
+.pastActivity summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.activityTitle {
+  font-weight: 600;
+  font-size: 13px;
+}
+.activityTitle svg {
+  color: var(--accent);
+}
+.activityTitle small {
+  margin-left: auto;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  font-size: 12px;
+}
+.readingSteps {
+  margin: 12px 0 4px 2px;
+  font-size: 13px;
+  color: #686965;
+}
+.readingSteps li {
+  align-items: flex-start;
+  position: relative;
+  padding: 0 0 14px;
+  gap: 10px;
+  line-height: 1.6;
+}
+.readingSteps li:last-child {
+  padding-bottom: 0;
+}
+.readingSteps li:not(:last-child):after {
+  content: "";
+  width: 1px;
+  background: #e6e5e2;
+  position: absolute;
+  left: 7px;
+  top: 21px;
+  bottom: 0;
+}
+.readingSteps svg {
+  width: 15px;
+  height: 15px;
+  color: #4e9475;
+  margin-top: 3px;
+}
+.readingSteps .currentStep {
+  color: var(--ink);
+  font-weight: 550;
+}
+.currentStep svg {
+  color: var(--accent);
+}
+.stepPages {
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.stepPages button {
+  background: #f5f4f1;
+  border-radius: 5px;
+  padding: 1px 7px;
+  font-size: 11px;
+}
+.pastActivity {
+  margin: 0 0 12px;
+}
+.pastActivity summary {
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+  gap: 3px;
+}
+.pastActivity summary svg {
+  width: 14px;
+  height: 14px;
+}
+.pastActivity[open] summary svg {
+  transform: rotate(90deg);
+}
+.pastActivity[open] {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 10px;
+}
+.composer .submit.stopReading {
+  background: #353531;
+}
+.stopReading svg {
+  width: 13px;
+  height: 13px;
+}
+.streamDraft {
+  min-height: 22px;
+  margin-top: 10px;
+  color: var(--ink);
+  white-space: pre-wrap;
+}
+.usageLine {
+  font-size: 11px;
+  color: #8a8984;
+  margin: 9px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid #f0efec;
+}

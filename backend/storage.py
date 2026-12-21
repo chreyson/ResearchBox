@@ -50,7 +50,7 @@ class MigrationGate:
 def available(request):
     return bool(
         request.client
-        and request.client.host in {"127.0.0.1", "::1", "testclient"}
+        and request.client.host in {"127.0.0.1", "::1"}
         and not os.getenv("DATABASE_URL")
         and not os.getenv("REDIS_URL")
         and not Path("/.dockerenv").exists()
@@ -64,7 +64,8 @@ def check_local(request):
         raise HTTPException(403, "仅本机单进程 SQLite 模式支持更改目录")
 
 
-@router.get("")
+@router.get("", include_in_schema=False)
+@router.get("/")
 def location(request: Request):
     return {"path": str(store.DATA), "editable": available(request)}
 
@@ -111,7 +112,7 @@ def relocate(target):
     created = []
     pdf = target / "pdf"
     database = target / "library.db"
-    marker = store.HOME / (store.identity() + ".tmp")
+    marker = store.LOCATION.with_name(store.identity() + ".tmp")
     engine = None
     pdf.mkdir(mode=0o700)
     try:
@@ -165,7 +166,8 @@ def relocate(target):
     old.dispose()
 
 
-@router.post("")
+@router.post("", include_in_schema=False)
+@router.post("/")
 def change_location(req: Destination, request: Request):
     check_local(request)
     try:

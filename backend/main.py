@@ -283,7 +283,16 @@ def activate(pid: str, db: Database, req: ai.ModelChoice | None = None):
     p = require(db, Provider, pid)
     target = ai.resolve(p, req.model if req else "")
     db.query(Provider).update({Provider.active: False})
-    p.options = {**p.profile, "model": target.options["model"]}
+    thinking = (
+        req.thinking
+        if req and req.thinking is not None
+        else p.profile.get("thinking", "medium")
+    )
+    p.options = {
+        **p.profile,
+        "model": target.options["model"],
+        "thinking": thinking,
+    }
     p.active = True
     db.commit()
     return p.view()
@@ -310,6 +319,24 @@ def calls(db: Database):
         dict(c.info, created=c.created)
         for c in db.query(Call).order_by(Call.id.desc()).limit(50)
     ]
+
+
+@api.get("/usage")
+def usage(db: Database):
+    rows = [c.info for c in db.query(Call).order_by(Call.id.desc()).limit(500)]
+    total_input = sum(int(r.get("input_tokens") or 0) for r in rows)
+    total_output = sum(int(r.get("output_tokens") or 0) for r in rows)
+    cache_read = sum(int(r.get("cache_read_tokens") or 0) for r in rows)
+    cache_write = sum(int(r.get("cache_write_tokens") or 0) for r in rows)
+    return {
+        "requests": len(rows),
+        "cache_hits": sum(bool(r.get("cache_hit")) for r in rows),
+        "input_tokens": total_input,
+        "output_tokens": total_output,
+        "cache_read_tokens": cache_read,
+        "cache_write_tokens": cache_write,
+        "cache_rate": round(cache_read / total_input, 4) if total_input else None,
+    }
 
 
 @api.get("/papers")

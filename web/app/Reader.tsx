@@ -6,6 +6,7 @@ import remarkGfm from "remark-gfm";
 import {
   ArrowLeft,
   ArrowUp,
+  Square,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -21,7 +22,8 @@ import {
   NotebookPen,
   MessageSquarePlus,
 } from "lucide-react";
-import { api, Chat, Mark, Paper, Provider } from "./lib";
+import { readPaper, ReadingActivity } from "./ReadingActivity";
+import { api, ModelUsage, ReadingStep, Mark, Paper, Provider } from "./lib";
 
 type Pdf = typeof import("pdfjs-dist");
 type Props = {
@@ -241,6 +243,13 @@ export default function Reader({
     [term, match] = useState(""),
     [hits, results] = useState<number[]>([]),
     [index, move] = useState(0);
+  const [questionSent, sent] = useState({ text: "", selection: "" });
+  const [steps, progress] = useState<ReadingStep[]>([]);
+  const [liveUsage, setLiveUsage] = useState<ModelUsage | undefined>();
+  const [problem, report] = useState("");
+  const [draft, setDraft] = useState("");
+  const controller = useRef<AbortController | null>(null);
+  useEffect(() => () => controller.current?.abort(), []);
   const scroll = useRef<HTMLDivElement>(null),
     input = useRef<HTMLTextAreaElement>(null),
     bottom = useRef<HTMLDivElement>(null),
@@ -316,7 +325,7 @@ export default function Reader({
   }
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: "end" });
-  }, [history, tab, busy]);
+  }, [history, tab, busy, steps, problem]);
   function saveNote(text: string) {
     if (prev.current === text) return;
     prev.current = text;
@@ -380,6 +389,13 @@ export default function Reader({
       settings();
       return;
     }
+    const request = new AbortController();
+    controller.current = request;
+    report("");
+    sent({ text: question, selection: source?.text || "" });
+    progress([]);
+    setLiveUsage(undefined);
+    setDraft("");
     wait(true);
     type("");
     cite(null);
@@ -387,16 +403,26 @@ export default function Reader({
     select(null);
     window.getSelection()?.removeAllRanges();
     try {
-      const message = await api<Chat>(
-        base + (source ? "/selection-chat" : "/chat"),
+      const message = await readPaper(
+        base,
         { question, page: source?.page || page, selection: source?.text || "" },
+        request.signal,
+        (item) => progress((list) => [...list, item]),
+        (text) => setDraft((value) => value + text),
+        () => setDraft(""),
+        (usage) => setLiveUsage(usage),
       );
       add((v) => [...v, message]);
     } catch (e) {
-      toast((e as Error).message);
+      report(
+        request.signal.aborted
+          ? "已停止阅读，问题已保留。"
+          : (e as Error).message,
+      );
       type(question);
       cite(source);
     } finally {
+      controller.current = null;
       wait(false);
     }
   }
@@ -455,9 +481,8 @@ export default function Reader({
         >
           <Download />
         </a>
-        <button title="模型设置" className="btn" onClick={settings}>
+        <button title="模型设置" className="icon" onClick={settings}>
           <Settings2 />
-          {active ? active.name + " · " + active.model : "模型设置"}
         </button>
       </header>
       <div className="readerBody">
@@ -648,6 +673,14 @@ export default function Reader({
                       {m.provider ? m.provider + " · " : ""}
                       {m.model}
                     </b>
+                    {m.steps && (
+                      <ReadingActivity
+                        steps={m.steps}
+                        jump={jump}
+                        seconds={m.seconds ?? 0}
+                        usage={m.usage}
+                      />
+                    )}
                     <div className="markdown">
                       <Markdown
                         remarkPlugins={[remarkGfm]}
@@ -680,9 +713,28 @@ export default function Reader({
                   </div>
                 ))}
                 {busy && (
-                  <p className="flex gap-2 items-center">
-                    <LoaderCircle className="spin" />
-                    正在阅读原文…
+                  <div className="turn">
+                    <div className="userMsg">
+                      {questionSent.selection && (
+                        <blockquote>
+                          {questionSent.selection.slice(0, 180)}
+                        </blockquote>
+                      )}
+                      {questionSent.text}
+                    </div>
+                    <ReadingActivity
+                      steps={steps}
+                      jump={jump}
+                      usage={liveUsage}
+                    />
+                    {draft && (
+                      <div className="streamDraft markdown">{draft}</div>
+                    )}
+                  </div>
+                )}
+                {!busy && problem && (
+                  <p className="warning" role="alert">
+                    {problem}
                   </p>
                 )}
                 <div ref={bottom} />
@@ -716,19 +768,30 @@ export default function Reader({
                 />
                 <div className="flex justify-between items-center">
                   <ModelPicker
+                    disabled={busy}
                     providers={providers}
                     refresh={refresh}
                     toast={toast}
                     settings={settings}
                   />
-                  <button
-                    title="发送"
-                    className="submit"
-                    disabled={!q.trim() || busy}
-                    onClick={() => ask(q)}
-                  >
-                    <ArrowUp />
-                  </button>
+                  {busy ? (
+                    <button
+                      className="submit stopReading"
+                      title="停止阅读"
+                      onClick={() => controller.current?.abort()}
+                    >
+                      <Square fill="currentColor" />
+                    </button>
+                  ) : (
+                    <button
+                      title="发送"
+                      className="submit"
+                      disabled={!q.trim() || busy}
+                      onClick={() => ask(q)}
+                    >
+                      <ArrowUp />
+                    </button>
+                  )}
                 </div>
               </div>
             </>

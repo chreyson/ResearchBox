@@ -29,7 +29,7 @@ if engine.url.database != str(Path(tmp.name).resolve() / "library.db"):
 @pytest.fixture
 def client():
     Base.metadata.drop_all(engine)
-    with TestClient(app) as c:
+    with TestClient(app, client=("127.0.0.1", 50001)) as c:
         yield c
     engine.dispose()
 
@@ -164,6 +164,50 @@ def test_provider_chat(kind, client, monkeypatch):
     assert secret not in c.get("/api/calls").text + c.get("/api/export").text
 
 
+def test_thinking_controls_are_provider_aware(client):
+    from backend import ai
+
+    def request(kind, model, thinking):
+        target = ai.Target(
+            {
+                "kind": kind,
+                "name": "test",
+                "model": model,
+                "base": "https://mock.example/v1",
+                "temperature": 0.3,
+                "context": 32768,
+                "timeout": 600,
+                "thinking": thinking,
+            },
+            "",
+        )
+        with ai.model_request(target, "prompt", "论文问答") as (_, params, _):
+            return params["json"]
+
+    assert request("openai", "gpt-5", "high")["reasoning_effort"] == "high"
+    assert "reasoning_effort" not in request("openai", "gpt-4o", "high")
+    anthropic = request("anthropic", "claude-3-7-sonnet", "low")
+    assert anthropic["thinking"] == {
+        "type": "enabled",
+        "budget_tokens": 2048,
+    }
+    assert "temperature" not in anthropic
+    assert request("google", "gemini-2.5-pro", "medium")["generationConfig"][
+        "thinkingConfig"
+    ] == {"thinkingBudget": 4096}
+    assert "thinkingConfig" not in request("google", "gemini-1.5-pro", "high")[
+        "generationConfig"
+    ]
+    low = ai.Target(
+        {"kind": "openai", "base": "https://mock.example/v1", "model": "gpt-5", "thinking": "low"},
+        "",
+    )
+    high = ai.Target({**low.options, "thinking": "high"}, "")
+    assert ai.request_cache_key(low, "same", "论文问答") != ai.request_cache_key(
+        high, "same", "论文问答"
+    )
+
+
 @pytest.mark.parametrize("status", [401, 429, 504])
 def test_provider_failure(client, monkeypatch, status):
     p = config(client)
@@ -181,6 +225,45 @@ def test_provider_failure(client, monkeypatch, status):
         r.status_code == 502
         and "secret-fixture" not in r.text + client.get("/api/calls").text
     )
+
+
+def test_model_cache_and_usage(client, monkeypatch):
+    from backend import ai, model_cache
+
+    model_cache.clear()
+    config(client)
+    calls = []
+
+    def post(url, **kwargs):
+        calls.append(kwargs)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "cached answer"}}],
+                "usage": {
+                    "prompt_tokens": 100,
+                    "completion_tokens": 8,
+                    "total_tokens": 108,
+                    "prompt_tokens_details": {"cached_tokens": 70},
+                },
+            },
+            request=httpx.Request("POST", url),
+        )
+
+    monkeypatch.setattr(httpx, "post", post)
+    with DB() as db:
+        target = ai.current(db)
+        assert ai.generate(target, "same prompt", "论文问答") == "cached answer"
+        assert ai.generate(target, "same prompt", "论文问答") == "cached answer"
+    assert len(calls) == 1
+    summary = client.get("/api/usage").json()
+    assert summary["cache_read_tokens"] >= 100
+    assert summary["cache_hits"] >= 1
+    logs = client.get("/api/calls").json()
+    assert any(
+        row.get("cache_hit") and row.get("cache_source") == "local" for row in logs
+    )
+    model_cache.clear()
 
 
 def test_search(client, monkeypatch):
@@ -533,3 +616,179 @@ def test_pubmed_dates():
             )
             == "2026-02-01"
         )
+
+
+def test_model_response_text_formats():
+    from backend.ai import _stream_delta, response_text
+
+    assert (
+        response_text(
+            "openai",
+            {"choices": [{"message": {"content": [{"type": "text", "text": "ok"}]}}]},
+        )
+        == "ok"
+    )
+    assert response_text("openai", {"output_text": "done"}) == "done"
+    assert (
+        _stream_delta(
+            "openai",
+            {"choices": [{"delta": {"content": [{"type": "text", "text": "go"}]}}]},
+        )[0]
+        == "go"
+    )
+    assert _stream_delta("openai", {"type": "response.output_text.delta", "delta": "now"})[0] == "now"
+
+
+@pytest.mark.parametrize("tool", [{"read_pages": [2]}, {"search": "Green"}])
+def test_agent_reads_again(client, monkeypatch, tool):
+    import json
+
+    from backend import model_cache
+
+    model_cache.clear()
+    config(client)
+    base = upload(client, pdf())
+    prompts = []
+
+    class StreamResponse:
+        def __init__(self, response):
+            self.response = response
+            self.status_code = response.status_code
+            self.headers = {"content-type": "text/event-stream"}
+            self.request = response.request
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        def raise_for_status(self):
+            self.response.raise_for_status()
+
+        async def aiter_lines(self):
+            answer = self.response.json()["choices"][0]["message"]["content"]
+            for part in (answer[:4], answer[4:]):
+                yield "data: " + json.dumps({"choices": [{"delta": {"content": part}}]})
+                yield "data: " + json.dumps({"choices": [], "usage": {"completion_tokens": 2}})
+            yield "data: [DONE]"
+
+    def stream(self, method, url, **kwargs):
+        assert kwargs["timeout"].read == 600
+        prompts.append(kwargs["json"]["messages"][0]["content"])
+        answer = json.dumps(tool) if len(prompts) == 1 else "Green [p.2] [p.999]"
+        response = httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": answer}}]},
+            request=httpx.Request("POST", url),
+        )
+        return StreamResponse(response)
+
+    monkeypatch.setattr(httpx.AsyncClient, "stream", stream)
+    response = client.post(
+        base + "/agent", json={"question": "颜色？", "page": 1, "selection": "light"}
+    )
+    events = [json.loads(line) for line in response.iter_lines()]
+    assert len(prompts) == 2 and "已完成补充检索" in prompts[1]
+    assert any("delta" in event for event in events)
+    assert "Green is visible" in prompts[1]
+    message = events[-1]["message"]
+    assert message["steps"] == [event["step"] for event in events if "step" in event]
+    assert message["steps"][0]["label"] == "读取第 1 页选区"
+    assert message["steps"][3]["label"].startswith("补充")
+    assert message["refs"] == [2] and "999" not in message["answer"]
+    assert client.get(base + "/conversations").json() == [message]
+
+
+def test_agent_timeout(client, monkeypatch):
+    from backend import model_cache
+
+    model_cache.clear()
+    config(client)
+    base = upload(client, pdf())
+
+    class FailingStream:
+        async def __aenter__(self):
+            raise httpx.ReadTimeout("secret-fixture")
+
+        async def __aexit__(self, *args):
+            return None
+
+    def slow(self, method, url, **kwargs):
+        assert kwargs["timeout"].read == 600
+        return FailingStream()
+
+    monkeypatch.setattr(httpx.AsyncClient, "stream", slow)
+    r = client.post(base + "/agent", json={"question": "方法"})
+    assert "10 分钟" in r.text and "secret-fixture" not in r.text
+    assert not client.get(base + "/conversations").json()
+
+
+def test_storage(client, tmp_path):
+    import sqlite3
+    import subprocess
+    import sys
+    from contextlib import closing
+
+    from backend import store
+
+    assert client.get("/api/storage").json() == {
+        "path": str(store.DATA),
+        "editable": True,
+    }
+    assert client.get("/api/storage/").json() == client.get("/api/storage").json()
+    original = store.DATA
+    oldpdf = store.PDF
+    dest = tmp_path / "新的数据位置"
+    provider = config(client)
+    data = pdf()
+    base = upload(client, data)
+    client.post(base + "/notes", json={"notes": "保留笔记"})
+    try:
+        r = client.post("/api/storage", json={"path": str(dest)})
+        assert r.is_success, r.text
+        assert store.LOCATION.read_text(encoding="utf8") == str(dest)
+        assert client.get(base + "/document").content == data
+        assert client.get(base).json()["notes"] == "保留笔记"
+        with store.DB() as db:
+            item = db.get(store.Provider, provider["id"])
+            assert store.cipher().decrypt(item.secret.encode()) == b"secret-fixture-123"
+        client.post(base + "/notes", json={"notes": "新的笔记"})
+        with closing(sqlite3.connect(original / "library.db")) as db:
+            assert db.execute("SELECT notes FROM papers").fetchone()[0] == "保留笔记"
+        check = (
+            "from backend.store import DB,Paper; print(DB().query(Paper).one().notes)"
+        )
+        assert (
+            subprocess.check_output([sys.executable, "-X", "utf8", "-c", check])
+            .decode()
+            .strip()
+            == "新的笔记"
+        )
+    finally:
+        store.LOCATION.unlink(missing_ok=True)
+        store.engine.dispose()
+        store.DATA, store.PDF, store.engine = original, oldpdf, engine
+        store.DB.configure(bind=engine)
+
+
+def test_storage_invalid_paths_and_failed_copy(client, tmp_path, monkeypatch):
+    import shutil
+
+    from backend import store
+
+    original = store.DATA
+    dest = tmp_path / "copy"
+    base = upload(client, pdf())
+    assert client.post("/api/storage", json={"path": "relative"}).status_code == 422
+    assert (
+        client.post("/api/storage", json={"path": str(original / "copy")}).status_code
+        == 422
+    )
+    (tmp_path / "existing").write_text("keep")
+    assert client.post("/api/storage", json={"path": str(tmp_path)}).status_code == 409
+    assert (tmp_path / "existing").read_text() == "keep"
+    monkeypatch.setattr(shutil, "copyfileobj", lambda *args: None)
+    assert client.post("/api/storage", json={"path": str(dest)}).status_code == 422
+    assert not store.LOCATION.exists() and not any(dest.iterdir())
+    assert store.DATA == original and client.get(base + "/document").is_success

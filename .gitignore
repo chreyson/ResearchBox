@@ -12,3 +12,4 @@ web/public/pdf/
 *.tsbuildinfo
 *.log
 .ruff_cache/
+.researchbox-location

@@ -6,7 +6,6 @@ import {
   Check,
   PlugZap,
   LoaderCircle,
-  Server,
   Cpu,
   History,
   ChevronLeft,
@@ -42,13 +41,31 @@ type Log = {
   ms: number;
   tokens: number;
   error: string;
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_read_tokens?: number;
+  cache_write_tokens?: number;
+  cache_hit?: boolean;
+};
+type UsageSummary = {
+  requests: number;
+  cache_hits: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  cache_rate: number | null;
 };
 type Props = { providers: Provider[]; refresh: () => Promise<void> };
 type Screen = "list" | "new" | "edit" | "model" | "calls";
 
-export {ModelPicker} from "./ModelPicker";
+export { ModelPicker } from "./ModelPicker";
 
-export default function Settings({ providers, refresh, storage }: Props & {storage:()=>void}) {
+export default function Settings({
+  providers,
+  refresh,
+  storage,
+}: Props & { storage: () => void }) {
   const [id, setId] = useState(providers[0]?.id || "");
   const [screen, show] = useState<Screen>(id ? "list" : "new");
   const [draft, edit] = useState(blank);
@@ -58,6 +75,7 @@ export default function Settings({ providers, refresh, storage }: Props & {stora
   const [busy, wait] = useState("");
   const [notice, say] = useState({ text: "", error: false });
   const [logs, log] = useState<Log[]>([]);
+  const [usage, setUsage] = useState<UsageSummary | null>(null);
   const selected = providers.find((v) => v.id === id);
   const url = "/providers/" + id;
   function message(text = "", error = false) {
@@ -176,14 +194,23 @@ export default function Settings({ providers, refresh, storage }: Props & {stora
   }
   function history() {
     perform("calls", async () => {
-      log(await api<Log[]>("/calls"));
+      const [items, summary] = await Promise.all([
+        api<Log[]>("/calls"),
+        api<UsageSummary>("/usage"),
+      ]);
+      log(items);
+      setUsage(summary);
       navigate("calls");
     });
   }
   return (
     <>
       <header className="settingsHeader">
-        <h2>模型设置</h2><button className="logLink ml-auto" disabled={!!busy} onClick={storage}><HardDrive/>数据存储</button>
+        <h2>模型设置</h2>
+        <button className="logLink ml-auto" disabled={!!busy} onClick={storage}>
+          <HardDrive />
+          数据存储
+        </button>
         <button
           className="logLink"
           disabled={!!busy}
@@ -241,6 +268,23 @@ export default function Settings({ providers, refresh, storage }: Props & {stora
           {screen === "calls" ? (
             <>
               <h3>调用记录</h3>
+              {usage && (
+                <div className="usageSummary">
+                  <b>
+                    缓存读取率{" "}
+                    {usage.cache_rate == null
+                      ? "—"
+                      : Math.round(usage.cache_rate * 100) + "%"}
+                  </b>
+                  <span>
+                    读取 {usage.cache_read_tokens.toLocaleString()} tokens
+                  </span>
+                  <span>
+                    写入 {usage.cache_write_tokens.toLocaleString()} tokens
+                  </span>
+                  <span>本地命中 {usage.cache_hits} 次</span>
+                </div>
+              )}
               <div className="log">
                 {!logs.length
                   ? "暂无调用记录"
@@ -248,7 +292,14 @@ export default function Settings({ providers, refresh, storage }: Props & {stora
                       <p key={i}>
                         {new Date(v.created * 1000).toLocaleString()} · {v.task}{" "}
                         · {v.provider || v.kind} / {v.model} · {v.ms} ms ·{" "}
-                        {v.error || (v.tokens ? v.tokens + " tokens" : "成功")}
+                        {v.error ||
+                          (v.cache_hit
+                            ? "本地缓存命中"
+                            : v.cache_read_tokens
+                              ? `缓存读取 ${v.cache_read_tokens} tokens`
+                              : v.tokens
+                                ? v.tokens + " tokens"
+                                : "成功")}
                       </p>
                     ))}
               </div>

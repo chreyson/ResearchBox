@@ -22,9 +22,19 @@ export type Mark = {
   text: string;
   comment: string;
 };
-export type ReadingStep = {label:string;pages:number[]};
+export type ReadingStep = { label: string; pages: number[] };
+export type ModelUsage = {
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  cache_hits?: number;
+  requests?: number;
+  cache_rate?: number | null;
+};
 export type Chat = {
- steps?:ReadingStep[]; seconds?:number;
+  steps?: ReadingStep[];
+  seconds?: number;
   question: string;
   answer: string;
   selection: string;
@@ -33,6 +43,7 @@ export type Chat = {
   context_pages: number[];
   provider?: string;
   model: string;
+  usage?: ModelUsage;
 };
 export type Paper = Work & {
   id: string;
@@ -57,10 +68,12 @@ export type Provider = {
   active: boolean;
   name: string;
   models: ModelConfig[];
+  thinking?: ThinkingLevel;
 };
 export type ModelConfig = {
   model: string;
 };
+export type ThinkingLevel = "off" | "low" | "medium" | "high";
 export type Result = {
   items: Work[];
   warnings: Record<string, string>;

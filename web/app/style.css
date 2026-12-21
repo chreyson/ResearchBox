@@ -268,42 +268,6 @@ h2 small {
   margin-left: auto;
   color: #90918e;
 }
-.local {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  border-top: 1px solid var(--line);
-  padding: 21px 10px 3px;
-  font-size: 13px;
-  font-weight: 600;
-}
-.local div {
-  width: 35px;
-  height: 35px;
-  background: #efefed;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  color: #595956;
-}
-.local small {
-  max-width: 117px;
-  overflow: hidden;
-  white-space: nowrap;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11px;
-  color: #848580;
-  font-weight: 400;
-  margin-top: 2px;
-}
-.local i {
-  height: 6px;
-  width: 6px;
-  border-radius: 50%;
-  background: #56a47e;
-}
 .folded {
   --rail: 72px;
 }
@@ -318,12 +282,9 @@ h2 small {
   display: none;
 }
 .folded .rail button,
-.folded .local {
+.folded .railBottom > button {
   padding: 0;
   justify-content: center;
-}
-.folded .local {
-  padding-top: 18px;
 }
 main {
   margin-left: var(--rail);
