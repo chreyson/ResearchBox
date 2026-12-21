@@ -183,6 +183,7 @@ def model_request(p, prompt, task):
             payload = {"model": model, "messages": messages}
             if not re.match(r"^(gpt-5|o[134])", model):
                 payload["temperature"] = temp
+
         def parse(response):
             response.raise_for_status()
             result = response.json()
@@ -190,7 +191,9 @@ def model_request(p, prompt, task):
             log["tokens"] = (
                 usage.get("total_tokens")
                 or usage.get("totalTokenCount")
-                or (usage.get("input_tokens", 0) + usage.get("output_tokens", 0) or None)
+                or (
+                    usage.get("input_tokens", 0) + usage.get("output_tokens", 0) or None
+                )
             )
             if cfg["kind"] == "google":
                 answer = "".join(
@@ -209,10 +212,19 @@ def model_request(p, prompt, task):
             return (answer.replace(key, "••••") if key else answer).strip()
 
         timeout = httpx.Timeout(MODEL_WAIT, connect=30, write=60, pool=30)
-        yield endpoint, {"json":payload,"headers":headers,"timeout":timeout,"follow_redirects":False}, parse
+        yield (
+            endpoint,
+            {
+                "json": payload,
+                "headers": headers,
+                "timeout": timeout,
+                "follow_redirects": False,
+            },
+            parse,
+        )
         return
     except asyncio.CancelledError:
-        log["error"]="已停止"
+        log["error"] = "已停止"
         raise
     except httpx.HTTPStatusError as exc:
         code = exc.response.status_code
@@ -351,9 +363,11 @@ def prepare_reading(p, paper, req, *, query="", pages=()):
     )
     chunks = paper.chunks
     requested = set(pages)
-    for match in re.finditer(r"(?:第\s*(\d+)\s*页|(?:page|p\.)\s*(\d+))",req.question,re.I):
+    for match in re.finditer(
+        r"(?:第\s*(\d+)\s*页|(?:page|p\.)\s*(\d+))", req.question, re.IGNORECASE
+    ):
         requested.add(int(match[1] or match[2]))
-    focus = set(re.findall(r"[\w-]{2,}",query.lower()))
+    focus = set(re.findall(r"[\w-]{2,}", query.lower()))
 
     for topic, synonyms in [
         ("方法", "method architecture approach experiment"),
@@ -396,12 +410,12 @@ def prepare_reading(p, paper, req, *, query="", pages=()):
 
 
 def answer(p, paper, req):
-    prompt,picks=prepare_reading(p,paper,req)
+    prompt, picks = prepare_reading(p, paper, req)
     reply = generate(p, prompt, "选区问答" if req.selection else "论文问答")
-    return verify_answer(p,req,picks,reply)
+    return verify_answer(p, req, picks, reply)
 
 
-def verify_answer(p,req,picks,reply):
+def verify_answer(p, req, picks, reply):
     allowed = {n for n, _, _ in picks}
     if req.selection:
         allowed.add(req.page)

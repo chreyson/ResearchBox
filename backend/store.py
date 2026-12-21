@@ -17,12 +17,16 @@ LOCATION = HOME / ".location"
 DATA = HOME
 if LOCATION.exists() and not os.getenv("DATABASE_URL"):
     DATA = Path(LOCATION.read_text(encoding="utf8")).resolve()
-    if not (DATA / "library.db").is_file() or (not os.getenv("MASTER_KEY") and not (DATA/"master.key").is_file()):
+    if not (DATA / "library.db").is_file() or (
+        not os.getenv("MASTER_KEY") and not (DATA / "master.key").is_file()
+    ):
         raise RuntimeError(f"存储位置不可用，请重新连接磁盘并检查 {DATA}")
 PDF = DATA / "pdf"
 PDF.mkdir(parents=True, exist_ok=True)
 engine = create_engine(
-    os.getenv("DATABASE_URL") or URL.create("sqlite",database=str(DATA / "library.db")), pool_pre_ping=True
+    os.getenv("DATABASE_URL")
+    or URL.create("sqlite", database=str(DATA / "library.db")),
+    pool_pre_ping=True,
 )
 DB = sessionmaker(engine, expire_on_commit=False)
 

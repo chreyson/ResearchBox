@@ -1,4 +1,5 @@
 """A bounded reading loop. The only tools have access to this paper's extracted text."""
+
 import asyncio
 import json
 import logging
@@ -21,80 +22,101 @@ TOOLS = """
 
 def tool_call(reply, count):
     try:
-        data=json.loads(re.sub(r"^\x60\x60\x60(?:json)?|\x60\x60\x60$", "",reply.strip()).strip())
+        data = json.loads(
+            re.sub(r"^\x60\x60\x60(?:json)?|\x60\x60\x60$", "", reply.strip()).strip()
+        )
     except ValueError:
         return None
-    if not isinstance(data,dict):
+    if not isinstance(data, dict):
         return None
-    if isinstance(data.get("read_pages"),list):
-        pages=list(dict.fromkeys(n for n in data["read_pages"] if type(n) is int and 1<=n<=count))[:5]
+    if isinstance(data.get("read_pages"), list):
+        pages = list(
+            dict.fromkeys(
+                n for n in data["read_pages"] if type(n) is int and 1 <= n <= count
+            )
+        )[:5]
         if pages:
-            return {"pages":pages}
-    if isinstance(data.get("search"),str) and data["search"].strip():
-        return {"query":data["search"].strip()[:120]}
+            return {"pages": pages}
+    if isinstance(data.get("search"), str) and data["search"].strip():
+        return {"query": data["search"].strip()[:120]}
     if "search" in data or "read_pages" in data:
-        raise HTTPException(502,"模型请求了无效的页码或关键词，请重试")
+        raise HTTPException(502, "模型请求了无效的页码或关键词，请重试")
     return None
 
 
 def event(**data):
-    return json.dumps(data,ensure_ascii=False)+"\n"
+    return json.dumps(data, ensure_ascii=False) + "\n"
 
 
 async def run(paper, target, req):
-    started=time.monotonic()
-    steps=[]
+    started = time.monotonic()
+    steps = []
+
     def step(label, pages=()):
-        item={"label":label, "pages":list(pages)}
+        item = {"label": label, "pages": list(pages)}
         steps.append(item)
         return event(step=item)
 
     try:
-        yield step(f"读取第 {req.page} 页选区" if req.selection else f"检索 {paper.count} 页论文正文")
-        options={}
+        yield step(
+            f"读取第 {req.page} 页选区"
+            if req.selection
+            else f"检索 {paper.count} 页论文正文"
+        )
+        options = {}
         for turn in range(2):
-            prompt,picks=await asyncio.to_thread(ai.prepare_reading,target,paper,req,**options)
-            pages=list(dict.fromkeys(n for n,_,_ in picks))
-            yield step(f"选取 {len(picks)} 段原文，涉及 {len(pages)} 页",pages[:6])
+            prompt, picks = await asyncio.to_thread(
+                ai.prepare_reading, target, paper, req, **options
+            )
+            pages = list(dict.fromkeys(n for n, _, _ in picks))
+            yield step(f"选取 {len(picks)} 段原文，涉及 {len(pages)} 页", pages[:6])
             if not turn:
-                prompt+=TOOLS
+                prompt += TOOLS
             else:
-                prompt+="\n已完成补充检索。请直接给出最终回答，证据不足时明确说明。"
+                prompt += "\n已完成补充检索。请直接给出最终回答，证据不足时明确说明。"
             yield step(f"请求 {target.options['model']} 生成回答")
-            task=asyncio.create_task(ai.read_model(target,prompt,"选区问答" if req.selection else "论文问答"))
+            task = asyncio.create_task(
+                ai.read_model(
+                    target, prompt, "选区问答" if req.selection else "论文问答"
+                )
+            )
             try:
                 while not task.done():
-                    done,_=await asyncio.wait({task},timeout=10)
+                    done, _ = await asyncio.wait({task}, timeout=10)
                     if not done:
                         yield event(waiting=True)
-                reply=task.result()
+                reply = task.result()
             finally:
                 if not task.done():
                     task.cancel()
                     with suppress(asyncio.CancelledError):
                         await task
-            options=tool_call(reply,paper.count)
+            options = tool_call(reply, paper.count)
             if not options:
                 break
             if turn:
-                raise HTTPException(502,"模型在补充阅读后没有生成答案，请重新提问")
+                raise HTTPException(502, "模型在补充阅读后没有生成答案，请重新提问")
             if "pages" in options:
-                yield step("补充查阅指定页面",options["pages"])
+                yield step("补充查阅指定页面", options["pages"])
             else:
-                yield step("补充检索「"+options["query"]+"」")
-        message=ai.verify_answer(target,req,picks,reply)
-        refs=message["refs"]
-        yield step(f"核对引用页码，匹配 {len(refs)} 页" if refs else "回答未标注可核对的引用页码",refs[:6])
-        message.update(steps=steps, seconds=round(time.monotonic()-started,1))
+                yield step("补充检索「" + options["query"] + "」")
+        message = ai.verify_answer(target, req, picks, reply)
+        refs = message["refs"]
+        yield step(
+            f"核对引用页码，匹配 {len(refs)} 页"
+            if refs
+            else "回答未标注可核对的引用页码",
+            refs[:6],
+        )
+        message.update(steps=steps, seconds=round(time.monotonic() - started, 1))
         with DB.begin() as db:
-            row=db.get(Paper,paper.id,with_for_update=True)
+            row = db.get(Paper, paper.id, with_for_update=True)
             if not row:
-                raise HTTPException(404,"文献已移除")
-            row.history=[*row.history,message]
+                raise HTTPException(404, "文献已移除")
+            row.history = [*row.history, message]
         yield event(message=message)
     except HTTPException as exc:
         yield event(error=exc.detail)
     except Exception:
         logger.exception("Reading interrupted")
         yield event(error="阅读任务中断，请重试")
-

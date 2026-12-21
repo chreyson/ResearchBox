@@ -22,7 +22,9 @@ export type Mark = {
   text: string;
   comment: string;
 };
+export type ReadingStep = {label:string;pages:number[]};
 export type Chat = {
+ steps?:ReadingStep[]; seconds?:number;
   question: string;
   answer: string;
   selection: string;

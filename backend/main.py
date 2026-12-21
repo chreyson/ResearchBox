@@ -25,7 +25,7 @@ from sqlalchemy import or_, text
 from sqlalchemy.orm import Session
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import ai, sources, reading, store, storage
+from . import ai, reading, sources, storage, store
 from . import documents as docs
 from .store import (
     DB,
@@ -555,17 +555,21 @@ def chat(pid: str, req: ai.Question, db: Database):
 
 @api.post("/papers/{pid}/agent")
 def read_paper(pid: str, req: ai.Question, db: Database):
-    paper=require(db,Paper,pid)
-    target=ai.current(db)
+    paper = require(db, Paper, pid)
+    target = ai.current(db)
     if not req.question.strip():
-        raise HTTPException(422,"请输入问题")
+        raise HTTPException(422, "请输入问题")
     if not paper.chunks:
-        raise HTTPException(422,"没有可提取的正文，扫描件暂不支持 AI 阅读")
-    if req.page>paper.count:
-        raise HTTPException(422,"页码不存在")
+        raise HTTPException(422, "没有可提取的正文，扫描件暂不支持 AI 阅读")
+    if req.page > paper.count:
+        raise HTTPException(422, "页码不存在")
     db.expunge(paper)
     db.rollback()
-    return StreamingResponse(reading.run(paper,target,req),media_type="application/x-ndjson",headers={"X-Accel-Buffering":"no"})
+    return StreamingResponse(
+        reading.run(paper, target, req),
+        media_type="application/x-ndjson",
+        headers={"X-Accel-Buffering": "no"},
+    )
 
 
 app.include_router(api)

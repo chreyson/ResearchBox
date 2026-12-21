@@ -10,7 +10,7 @@ import {
   Cpu,
   History,
   ChevronLeft,
-  ChevronDown,
+  HardDrive,
   Pencil,
   Download,
   ShieldCheck,
@@ -46,72 +46,9 @@ type Log = {
 type Props = { providers: Provider[]; refresh: () => Promise<void> };
 type Screen = "list" | "new" | "edit" | "model" | "calls";
 
-export function ModelPicker({
-  providers,
-  refresh,
-  settings,
-  toast,
-}: Props & { settings: () => void; toast: (message: string) => void }) {
-  const current = providers.find((v) => v.active);
-  const [busy, setBusy] = useState(false);
-  const options = providers.filter((v) => v.models.length);
-  if (!options.length)
-    return (
-      <button className="small" onClick={settings}>
-        <Server size={16} />
-        配置 API
-      </button>
-    );
-  return (
-    <label
-      className="modelPicker"
-      title={current ? current.name + " · " + current.model : "选择模型"}
-    >
-      <Cpu />
-      <span>{current ? current.name + " · " + current.model : "选择模型"}</span>
-      <ChevronDown />
-      <select
-        aria-label="切换模型"
-        disabled={busy}
-        value={current ? JSON.stringify([current.id, current.model]) : ""}
-        onChange={async (e) => {
-          const value = e.target.value;
-          if (value === "settings") {
-            settings();
-            return;
-          }
-          if (!value) return;
-          const [id, model] = JSON.parse(value);
-          setBusy(true);
-          try {
-            await api("/providers/" + id + "/activate", { model });
-            await refresh();
-          } catch (e) {
-            toast((e as Error).message);
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        <option value="" disabled>
-          选择模型
-        </option>
-        {options.map((v) => (
-          <optgroup key={v.id} label={v.name}>
-            {v.models.map((m) => (
-              <option key={m.model} value={JSON.stringify([v.id, m.model])}>
-                {m.model}
-              </option>
-            ))}
-          </optgroup>
-        ))}
-        <option value="settings">管理厂商与模型…</option>
-      </select>
-    </label>
-  );
-}
+export {ModelPicker} from "./ModelPicker";
 
-export default function Settings({ providers, refresh }: Props) {
+export default function Settings({ providers, refresh, storage }: Props & {storage:()=>void}) {
   const [id, setId] = useState(providers[0]?.id || "");
   const [screen, show] = useState<Screen>(id ? "list" : "new");
   const [draft, edit] = useState(blank);
@@ -246,7 +183,7 @@ export default function Settings({ providers, refresh }: Props) {
   return (
     <>
       <header className="settingsHeader">
-        <h2>模型设置</h2>
+        <h2>模型设置</h2><button className="logLink ml-auto" disabled={!!busy} onClick={storage}><HardDrive/>数据存储</button>
         <button
           className="logLink"
           disabled={!!busy}

@@ -257,34 +257,35 @@
 .providerNotice.warning {
   color: #c8421c;
 }
+
 .modelPicker {
-  position: relative;
-  gap: 6px;
-  font-size: 12px;
-  color: #6a6966;
-  min-width: 0;
-  max-width: 75%;
-  cursor: pointer;
+ min-width:0;max-width:82%; border-radius:9px; background:#f6f5f2;
+ border:1px solid #eeece7; color:#50504d; padding:6px 9px;
+ gap:6px; font-size:12px; line-height:1.45;
 }
-.modelPicker select {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  cursor: pointer;
-  width: 100%;
-  height: 100%;
-}
-.modelPicker svg {
-  width: 15px;
-  height: 15px;
-}
-.modelPicker span {
-  font-weight: 500;
-}
-.modelPicker:hover,
-.modelPicker:focus-within {
-  color: var(--accent);
-}
+.modelPicker svg, .modelPopup svg {width:15px;height:15px;}
+.modelPicker svg:first-child {color:var(--accent)}
+.modelPicker span {font-weight:550}
+.modelPicker svg:last-child {color:#84817d;transition:transform .16s}
+.modelPicker[aria-expanded=true] svg:last-child{transform:rotate(180deg)}
+.modelPicker[aria-expanded=true],.modelPicker:hover:not(:disabled){background:#fff5ed;border-color:#ffd7bd;color:#9f461c}
+.modelPopup {position:fixed;display:flex;flex-direction:column;background:white;box-shadow:0 9px 40px #2614001c,0 2px 7px #2614000a;border:1px solid var(--line);border-radius:15px;overflow:hidden;z-index:18;font-size:13px}
+.filterModels {display:flex;align-items:center;gap:9px;padding:14px 16px;color:#898982;border-bottom:1px solid var(--line)}
+.filterModels input{flex:1;color:var(--ink)}
+.modelGroups {overflow:auto;padding:3px 7px 7px;overscroll-behavior:contain}
+.modelGroup h4 {font-weight:600;color:#84847e;font-size:12px;padding:10px 10px 5px;overflow-wrap:anywhere}
+.modelChoice,.manageModels {display:flex;width:100%;justify-content:flex-start;gap:9px;line-height:1.5;text-align:left}
+.modelChoice {padding:9px 10px;border-radius:8px}
+.modelChoice span {flex:1;overflow-wrap:anywhere}
+.modelChoice.chosenModel {color:#d24a13;background:#fff1e8;font-weight:600}
+.manageModels {border-top:1px solid var(--line);color:#615e5a;padding:13px 17px}
+.modelChoice:hover:not(.chosenModel),.manageModels:hover{background:#f7f7f6}
+.storagePath {background:#f7f7f4;border-radius:9px;overflow-wrap:anywhere;padding:12px;margin:7px 0 22px}
+.storage input {padding:7px 10px;flex:1;border:1px solid #dededb;border-radius:8px;font-size:13px}
+.storage input:focus {border-color:var(--accent)}
+.storage label{font-weight:600}
+.storage .hint[role=status]{color:#287051}
+@media(max-width:520px){.settingsHeader h2{font-size:16px}.settingsHeader .logLink {font-size:12px;gap:2px}.settingsHeader .logLink svg{display:none}}
 .searchFoot .modelPicker {
   max-width: 32%;
 }

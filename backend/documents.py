@@ -15,8 +15,8 @@ from pypdf import PdfReader
 from pypdf.errors import PyPdfError
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
-from .sources import Work
 from . import store
+from .sources import Work
 from .store import DB, Paper, identity
 
 logger = logging.getLogger(__name__)
