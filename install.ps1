@@ -1,10 +1,19 @@
 [CmdletBinding()]
 param(
-    [string]$InstallDirectory = (Join-Path $env:LOCALAPPDATA "ResearchBox/bin")
+    [string]$InstallDirectory = ""
 )
 
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path -LiteralPath $PSScriptRoot).Path
+$defaultBin = Join-Path $HOME ".local/bin"
+$managedBin = Join-Path $env:LOCALAPPDATA "ResearchBox/bin"
+if ([string]::IsNullOrWhiteSpace($InstallDirectory)) {
+    $pathItems = @(
+        [Environment]::GetEnvironmentVariable("Path", "Process") -split ";"
+        [Environment]::GetEnvironmentVariable("Path", "User") -split ";"
+    ) | Where-Object { $_ }
+    $InstallDirectory = if ($pathItems -contains $defaultBin) { $defaultBin } else { $managedBin }
+}
 $InstallDirectory = [IO.Path]::GetFullPath($InstallDirectory)
 $start = Join-Path $root "start.ps1"
 if (!(Test-Path -LiteralPath $start)) {
@@ -12,7 +21,8 @@ if (!(Test-Path -LiteralPath $start)) {
 }
 
 New-Item -ItemType Directory -Force -Path $InstallDirectory | Out-Null
-$stateDirectory = Split-Path -Parent $InstallDirectory
+$stateDirectory = Join-Path $env:LOCALAPPDATA "ResearchBox"
+New-Item -ItemType Directory -Force -Path $stateDirectory | Out-Null
 $rootFile = Join-Path $stateDirectory "root.txt"
 $launcher = Join-Path $InstallDirectory "researchbox.ps1"
 $command = Join-Path $InstallDirectory "researchbox.cmd"
@@ -39,6 +49,10 @@ if (($env:Path -split ";") -notcontains $InstallDirectory) {
 }
 
 Write-Host "ResearchBox command installed."
-Write-Host "Open a new terminal, then run 'researchbox'."
+if (($env:Path -split ";") -contains $InstallDirectory) {
+    Write-Host "Run 'researchbox' in this terminal or a new terminal."
+} else {
+    Write-Host "Open a new terminal, then run 'researchbox'."
+}
 Write-Host "Use 'researchbox -Build' after changing frontend code."
 Write-Host "Project: $root"

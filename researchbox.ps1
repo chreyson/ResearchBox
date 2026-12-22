@@ -17,5 +17,9 @@ if (!(Test-Path -LiteralPath $start)) {
     throw "ResearchBox project directory is unavailable: $root. Run install.ps1 again."
 }
 
-& powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File $start -Port $Port -Build:$Build
+$startArgs = @("-Port", $Port)
+if ($Build) {
+    $startArgs += "-Build"
+}
+& powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File $start @startArgs
 exit $LASTEXITCODE
