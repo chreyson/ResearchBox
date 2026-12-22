@@ -154,6 +154,15 @@ class Search(BaseModel):
     ai: bool = False
 
 
+@api.get("/health")
+def health(db: Database):
+    return {
+        "ok": True,
+        "papers": db.query(Paper).count(),
+        "providers": db.query(Provider).count(),
+    }
+
+
 @api.post("/search")
 def search(req: Search, db: Database):
     q = req.q.strip()

@@ -114,6 +114,15 @@ def test_conversation_list_and_delete(client):
     assert client.delete(base + "/conversations/missing").status_code == 404
 
 
+def test_health(client):
+    response = client.get("/api/health")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is True
+    assert isinstance(body["papers"], int)
+    assert isinstance(body["providers"], int)
+
+
 def test_paper_stage_and_saved_search(client):
     base = upload(client, pdf())
     pid = base.rsplit("/", 1)[-1]

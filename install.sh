@@ -25,6 +25,24 @@ exec "$ROOT/start.sh" "$@"
 LAUNCHER
 chmod +x "$BIN_DIR/researchbox"
 
+cat > "$BIN_DIR/researchbox-cli" <<'LAUNCHER'
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/researchbox/root"
+if [[ ! -f "$ROOT_FILE" ]]; then
+  echo "ResearchBox is not installed. Run install.sh from the project directory." >&2
+  exit 1
+fi
+ROOT="$(cat "$ROOT_FILE")"
+PYTHON="$ROOT/.venv/bin/python"
+if [[ ! -x "$PYTHON" ]]; then
+  echo "ResearchBox Python environment is unavailable. Run researchbox -Build first." >&2
+  exit 1
+fi
+exec "$PYTHON" "$ROOT/researchbox_cli.py" "$@"
+LAUNCHER
+chmod +x "$BIN_DIR/researchbox-cli"
+
 case ":${PATH}:" in
   *":$BIN_DIR:"*) ;;
   *)
@@ -39,4 +57,5 @@ esac
 echo "ResearchBox command installed."
 echo "Open a new terminal, then run 'researchbox'."
 echo "Use 'researchbox -Build' after changing frontend code."
+echo "Agents can use 'researchbox-cli --help' to access the paper library and AI reader."
 echo "Project: $ROOT"

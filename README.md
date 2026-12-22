@@ -93,6 +93,28 @@ researchbox -Port 8767
 
 ## 使用
 
+### ResearchBox CLI
+
+ResearchBox 提供独立的 `researchbox-cli` 命令，方便 Codex、自动化脚本和其他 agent 调用论文库与 AI 阅读能力。它通过 HTTP API 连接正在运行的 ResearchBox，不会直接读写数据库。默认地址是 `http://127.0.0.1:8765`，也可以设置 `RESEARCHBOX_URL` 或传入 `--url`。
+
+所有支持 `--json` 的命令都返回机器可解析的 JSON。`read` 默认把 AI 回答按流式文本输出，`--json` 返回最终消息，`--events` 输出完整的 NDJSON 事件流。多个 agent 可以分别设置 `RESEARCHBOX_AGENT_ID`，它会作为默认会话 ID，避免相互混用阅读上下文，也可以显式传入 `--conversation`。
+
+~~~sh
+researchbox-cli health --json
+researchbox-cli search "urban heat island" --ai --json
+researchbox-cli papers list --stage reading --json
+researchbox-cli papers import https://doi.org/10.1000/example --no-queue --json
+researchbox-cli papers text PAPER_ID --page 1 --page 2 --json
+researchbox-cli read PAPER_ID "总结这篇论文的主要贡献" --conversation agent-1
+researchbox-cli conversations list PAPER_ID --json
+researchbox-cli notes set PAPER_ID --file notes.md --json
+researchbox-cli api GET storage --json
+~~~
+
+在 Windows 上重新运行 `install.ps1` 后会同时安装 `researchbox` 和 `researchbox-cli`。macOS 和 Linux 重新运行 `install.sh` 即可。未安装命令时，也可以直接运行 `python researchbox_cli.py --help`。
+
+`api` 子命令是通用兜底入口，可以调用 ResearchBox 当前暴露的任何 API。例如，`researchbox-cli api POST papers/PAPER_ID/highlights --body '{"page":1,"text":"...","rects":[[0.1,0.1,0.2,0.03]]}' --json`。因此新增网页功能时，agent 不必等 CLI 增加专用封装即可使用。
+
 - **发现论文** 支持关键词、标题、DOI、arXiv 编号、`PMID:12345`、OpenAlex W 编号、Semantic Scholar 40 位论文 ID。普通检索会并发访问所选来源，标识符检索会直达对应数据库。每个来源每个检索词最多取前 12 篇，缓存 15 分钟。年份、来源和 PDF 筛选作用于已返回的结果。
 - **精选论文** 在首页描述你的研究方向、阶段和具体需求，选择近 7、30（默认）或 90 天，点击「生成推荐」。当前模型提取检索词，工作台向五个来源发起请求，排除没有完整日期、过期或未来的记录，去重后由模型从前 10 个候选中选出相关论文并解释原因。按时间从新到旧展示，Crossref 使用在线发表日期，arXiv 使用首次提交日期。推荐基于来源收录和可用性，无法保证覆盖全部新论文。
 - 研究描述会发送给当前模型，检索词会发送给学术数据库。成功后描述和结果保存在本地数据库。可随时「编辑研究情况」或「更新推荐」。更新时重新检索，失败时保留上次结果。打开页面不会自动调用模型。
