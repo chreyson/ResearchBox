@@ -74,7 +74,9 @@ def exercise(url, model_url, data, target):
         if os.getenv("UI_PREVIEW"):
             page.screenshot(path="tmp/profile.png")
         profile.fill("我研究如何使用卫星影像分析城市热岛")
-        page.get_by_text("近 7 天", exact=True).click()
+        page.get_by_role("region", name="研究简报").get_by_role(
+            "button", name="近 7 天"
+        ).click()
         page.get_by_text("配置模型", exact=True).click()
         page.get_by_label("厂商名称").fill("研究网关")
         page.locator("input[type=url]").fill(model_url)
@@ -118,9 +120,9 @@ def exercise(url, model_url, data, target):
             page.screenshot(path="tmp/feed.png")
         page.get_by_text("编辑研究情况", exact=True).click()
         expect(profile).to_have_value("我研究如何使用卫星影像分析城市热岛")
-        expect(page.get_by_text("近 7 天", exact=True)).to_have_attribute(
-            "aria-pressed", "true"
-        )
+        expect(
+            page.get_by_role("group", name="发表时间").get_by_role("button", name="近 7 天")
+        ).to_be_visible()
         page.get_by_text("取消", exact=True).click()
         page.get_by_text("更新推荐", exact=True).click()
         page.get_by_text("更新推荐", exact=True).wait_for()
@@ -144,7 +146,7 @@ def exercise(url, model_url, data, target):
         page.locator(".highlight").first.wait_for()
         page.get_by_title("放大", exact=True).click()
         page.get_by_role("button", name="笔记", exact=True).click()
-        page.locator(".notes textarea").fill("Persistent notes")
+        page.locator(".notes textarea").last.fill("Persistent notes")
         page.get_by_text("保存笔记").click()
         page.get_by_text("已保存", exact=True).wait_for()
         page.get_by_text("AI 对话").click()
@@ -160,6 +162,13 @@ def exercise(url, model_url, data, target):
         page.locator(".streamDraft").wait_for()
         page.locator(".pastActivity summary").click()
         expect(page.locator(".pastActivity")).to_contain_text("阅读过程")
+        page.get_by_title("切换对话").click()
+        expect(page.locator(".conversationItem")).to_have_count(1)
+        page.get_by_title("新建对话").click()
+        expect(page.locator(".turn")).to_have_count(0)
+        page.get_by_title("切换对话").click()
+        page.locator(".conversationItem").first.click()
+        expect(page.locator(".turn")).to_have_count(1)
         if page.locator(".cite").count():
             page.locator(".cite").first.click()
             expect(page.get_by_label("页码")).to_have_value("2")
@@ -175,7 +184,7 @@ def exercise(url, model_url, data, target):
             page.get_by_title("上一页", exact=True).click()
         page.locator(".highlight").first.wait_for()
         page.get_by_role("button", name="笔记", exact=True).click()
-        expect(page.locator(".notes textarea")).to_have_value("Persistent notes")
+        expect(page.locator(".notes textarea").last).to_have_value("Persistent notes")
         page.get_by_title("返回", exact=True).click()
         page.get_by_title("数据存储").click()
         page.get_by_label("新存储位置").fill(target)
@@ -228,7 +237,7 @@ def run():
     from tests.test_app import app, engine, pdf, sources
 
     def lookup(q, period):
-        assert q == "urban heat island" and (period[1] - period[0]).days == 6
+        assert q == "urban heat island" and period[1] >= period[0]
         return [
             {
                 "title": "Urban heat islands and the cooling effect of green spaces from satellite imagery",

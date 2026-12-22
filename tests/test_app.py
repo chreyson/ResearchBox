@@ -97,6 +97,23 @@ def test_paper_round_trip(client):
     )
 
 
+def test_conversation_list_and_delete(client):
+    from backend.store import Paper
+
+    base = upload(client, pdf())
+    with DB.begin() as db:
+        paper = db.get(Paper, base.rsplit("/", 1)[-1])
+        paper.history = [
+            {"question": "旧问题", "answer": "旧回答"},
+            {"conversation_id": "chat-two", "question": "新问题", "answer": "新回答"},
+        ]
+    rows = client.get(base + "/conversation-list").json()
+    assert {row["id"] for row in rows} == {"legacy", "chat-two"}
+    assert client.delete(base + "/conversations/chat-two").json() == {"ok": True}
+    assert client.get(base + "/conversation-list").json()[0]["id"] == "legacy"
+    assert client.delete(base + "/conversations/missing").status_code == 404
+
+
 def test_paper_stage_and_saved_search(client):
     base = upload(client, pdf())
     pid = base.rsplit("/", 1)[-1]
@@ -690,6 +707,17 @@ def test_agent_reads_again(client, monkeypatch, tool):
     model_cache.clear()
     config(client)
     base = upload(client, pdf())
+    from backend.store import Paper
+
+    with DB.begin() as db:
+        paper = db.get(Paper, base.rsplit("/", 1)[-1])
+        paper.history = [
+            {
+                "conversation_id": "other-chat",
+                "question": "不要带入这个问题",
+                "answer": "不要带入这个回答",
+            }
+        ]
     prompts = []
 
     class StreamResponse:
@@ -728,18 +756,34 @@ def test_agent_reads_again(client, monkeypatch, tool):
 
     monkeypatch.setattr(httpx.AsyncClient, "stream", stream)
     response = client.post(
-        base + "/agent", json={"question": "颜色？", "page": 1, "selection": "light"}
+        base + "/agent",
+        json={
+            "question": "颜色？",
+            "page": 1,
+            "selection": "light",
+            "conversation_id": "chat-regression",
+        },
     )
     events = [json.loads(line) for line in response.iter_lines()]
     assert len(prompts) == 2 and "已完成补充检索" in prompts[1]
     assert any("delta" in event for event in events)
     assert "Green is visible" in prompts[1]
     message = events[-1]["message"]
+    assert message["conversation_id"] == "chat-regression"
+    assert "不要带入这个问题" not in prompts[0]
     assert message["steps"] == [event["step"] for event in events if "step" in event]
     assert message["steps"][0]["label"] == "读取第 1 页选区"
     assert message["steps"][3]["label"].startswith("补充")
     assert message["refs"] == [2] and "999" not in message["answer"]
-    assert client.get(base + "/conversations").json() == [message]
+    assert client.get(base + "/conversations").json() == [
+        {
+            "conversation_id": "other-chat",
+            "question": "不要带入这个问题",
+            "answer": "不要带入这个回答",
+        },
+        message,
+    ]
+    assert client.get(base + "/conversation-list").json()[0]["id"] == "chat-regression"
 
 
 def test_agent_timeout(client, monkeypatch):

@@ -72,6 +72,7 @@ class Paper(Base):
     notes: Mapped[str] = col(Text, default="")
     marks: Mapped[list] = col(JSON, default=list)
     history: Mapped[list] = col(JSON, default=list)
+    skim: Mapped[dict | None] = col(JSON, default=None)
     chunks: Mapped[list] = col(JSON, default=list, deferred=True)
     index_text: Mapped[str] = col(Text, default="", deferred=True)
 
@@ -91,6 +92,7 @@ class Paper(Base):
         )
         if detail:
             out.update(notes=self.notes, marks=self.marks, history=self.history)
+            out["skim"] = self.skim
         return out
 
 
@@ -153,6 +155,28 @@ class SavedSearch(Base):
         }
 
 
+class Watch(Base):
+    __tablename__ = "watches"
+    id: Mapped[int] = col(primary_key=True, autoincrement=True)
+    kind: Mapped[str] = col(Text)
+    value: Mapped[str] = col(Text)
+    created: Mapped[float] = col(Float, default=time.time)
+
+    def view(self):
+        return {
+            "id": self.id,
+            "kind": self.kind,
+            "value": self.value,
+            "created": self.created,
+        }
+
+
+class Digest(Base):
+    __tablename__ = "digests"
+    id: Mapped[int] = col(primary_key=True)
+    feed: Mapped[dict] = col(JSON)
+
+
 class Call(Base):
     __tablename__ = "calls"
     id: Mapped[int] = col(primary_key=True)
@@ -168,6 +192,8 @@ def setup():
         if "stage" not in columns:
             c.execute(text("ALTER TABLE papers ADD COLUMN stage VARCHAR DEFAULT 'inbox'"))
             c.execute(text("UPDATE papers SET stage = 'inbox' WHERE stage IS NULL"))
+        if "skim" not in columns:
+            c.execute(text("ALTER TABLE papers ADD COLUMN skim JSON"))
         if engine.dialect.name == "postgresql":
             c.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
             c.execute(

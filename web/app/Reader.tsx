@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import type { PDFDocumentProxy, TextLayer, RenderTask } from "pdfjs-dist";
 import Markdown from "react-markdown";
 import { ModelPicker } from "./Settings";
@@ -7,14 +7,17 @@ import {
   ArrowLeft,
   ArrowUp,
   Square,
+  Plus,
+  MessagesSquare,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Download,
   Highlighter,
   LoaderCircle,
   Minus,
-  Plus,
   Search,
+  ScanText,
   Settings2,
   Sparkles,
   Trash2,
@@ -26,6 +29,26 @@ import { readPaper, ReadingActivity } from "./ReadingActivity";
 import { api, Chat, ModelUsage, ReadingStep, Mark, Paper, Provider } from "./lib";
 
 type Pdf = typeof import("pdfjs-dist");
+type Conversation = { id: string; title: string; messages: Chat[]; lastIndex: number };
+function newConversationId() {
+  return "chat-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+function conversationGroups(messages: Chat[]): Conversation[] {
+  const groups = new Map<string, Conversation>();
+  for (const [index, message] of messages.entries()) {
+    const id = message.conversation_id || "legacy";
+    const group = groups.get(id) || {
+      id,
+      title: message.question?.trim().slice(0, 80) || "历史对话",
+      messages: [],
+      lastIndex: index,
+    };
+    group.messages.push(message);
+    group.lastIndex = index;
+    groups.set(id, group);
+  }
+  return Array.from(groups.values()).sort((a, b) => b.lastIndex - a.lastIndex);
+}
 type Props = {
   p: Paper;
   providers: Provider[];
@@ -35,6 +58,32 @@ type Props = {
   refresh: () => Promise<void>;
 };
 type Selection = Mark & { left: number; top: number };
+const noteCardKeys = ["结论", "方法", "数据集", "局限", "我的想法"] as const;
+type NoteCards = Record<(typeof noteCardKeys)[number], string>;
+function parseNoteCards(notes: string): NoteCards {
+  const result = Object.fromEntries(noteCardKeys.map((key) => [key, ""])) as NoteCards;
+  for (const [index, key] of noteCardKeys.entries()) {
+    const next = noteCardKeys[index + 1];
+    const pattern = new RegExp(`## ${key}\\s*\\n([\\s\\S]*?)(?=\\n## ${next || "$"}|$)`, "i");
+    result[key] = (notes.match(pattern)?.[1] || "").trim();
+  }
+  return result;
+}
+function writeNoteCards(cards: NoteCards) {
+  return noteCardKeys.map((key) => `## ${key}\n${cards[key].trim()}`).join("\n\n");
+}
+function replaceNoteCards(notes: string, cards: NoteCards) {
+  let freeform = notes;
+  for (const [index, key] of noteCardKeys.entries()) {
+    const next = noteCardKeys[index + 1];
+    freeform = freeform.replace(
+      new RegExp(`(?:^|\\n)## ${key}\\s*\\n[\\s\\S]*?(?=\\n## ${next || "$"}|$)`, "i"),
+      "",
+    );
+  }
+  freeform = freeform.trim();
+  return freeform ? `${freeform}\n\n${writeNoteCards(cards)}` : writeNoteCards(cards);
+}
 function Sheet({
   pdf,
   doc,
@@ -234,11 +283,17 @@ export default function Reader({
     [quote, cite] = useState<Mark | null>(null),
     [marks, mark] = useState(p.marks),
     [notes, edit] = useState(p.notes),
+    [noteCards, setNoteCards] = useState<NoteCards>(() => parseNoteCards(p.notes)),
+    [skimData, setSkimData] = useState(p.skim || null),
     [saved, sync] = useState(""),
     [tab, go] = useState(0),
     [stage, setStage] = useState(p.stage || "inbox");
   const [q, type] = useState(""),
-    [history, add] = useState(p.history),
+    [allHistory, setAllHistory] = useState(p.history),
+    [conversationId, setConversationId] = useState(
+      () => conversationGroups(p.history)[0]?.id || newConversationId(),
+    ),
+    [showConversations, setShowConversations] = useState(false),
     [busy, wait] = useState(false),
     [search, find] = useState(false),
     [term, match] = useState(""),
@@ -250,6 +305,15 @@ export default function Reader({
   const [problem, report] = useState("");
   const [draft, setDraft] = useState("");
   const controller = useRef<AbortController | null>(null);
+  const conversations = conversationGroups(allHistory);
+  const currentConversation =
+    conversations.find((item) => item.id === conversationId) || {
+      id: conversationId,
+      title: "新会话",
+      messages: [],
+      lastIndex: -1,
+    };
+  const history = currentConversation.messages;
   useEffect(() => () => controller.current?.abort(), []);
   useEffect(() => {
     if (stage === "inbox") {
@@ -270,10 +334,10 @@ export default function Reader({
         jump(page - 1);
       } else if (event.key.toLowerCase() === "n") {
         event.preventDefault();
-        go(1);
+        go(2);
       } else if (event.key.toLowerCase() === "h") {
         event.preventDefault();
-        go(2);
+        go(3);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -434,14 +498,19 @@ export default function Reader({
     try {
       const message = await readPaper(
         base,
-        { question, page: source?.page || page, selection: source?.text || "" },
+        {
+          question,
+          page: source?.page || page,
+          selection: source?.text || "",
+          conversation_id: conversationId,
+        },
         request.signal,
         (item) => progress((list) => [...list, item]),
         (text) => setDraft((value) => value + text),
         () => setDraft(""),
         (usage) => setLiveUsage(usage),
       );
-      add((v) => [...v, message]);
+      setAllHistory((v) => [...v, message]);
     } catch (e) {
       report(
         request.signal.aborted
@@ -455,14 +524,55 @@ export default function Reader({
       wait(false);
     }
   }
+  function startConversation() {
+    if (busy) return;
+    setConversationId(newConversationId());
+    setShowConversations(false);
+    report("");
+    type("");
+    cite(null);
+  }
+  function openConversation(id: string) {
+    if (busy) return;
+    setConversationId(id);
+    setShowConversations(false);
+    report("");
+    type("");
+    cite(null);
+  }
+  async function deleteConversation(id: string, event: MouseEvent) {
+    event.stopPropagation();
+    if (busy) return;
+    const item = conversations.find((value) => value.id === id);
+    if (!item || !confirm(`删除对话「${item.title}」？`)) return;
+    try {
+      await api(base + "/conversations/" + encodeURIComponent(id), undefined, "DELETE");
+      const next = allHistory.filter(
+        (message) => (message.conversation_id || "legacy") !== id,
+      );
+      setAllHistory(next);
+      if (id === conversationId) {
+        const fallback = conversationGroups(next)[0];
+        setConversationId(fallback?.id || newConversationId());
+      }
+    } catch (e) {
+      toast((e as Error).message);
+    }
+  }
   function saveAnswer(message: Chat) {
     const pages = (message.refs?.length ? message.refs : message.context_pages || [])
       .map((n) => `第 ${n} 页`)
       .join("、");
     const block = `## ${message.question}\n\n${message.answer}${pages ? `\n\n来源：${pages}` : ""}`;
     edit((current) => (current.trim() ? current.trimEnd() + "\n\n" + block : block));
-    go(1);
+    go(2);
     toast("已加入笔记");
+  }
+  function updateNoteCard(key: (typeof noteCardKeys)[number], value: string) {
+    const next = { ...noteCards, [key]: value };
+    setNoteCards(next);
+    edit(replaceNoteCards(notes, next));
+    sync("编辑中");
   }
   async function markDone() {
     try {
@@ -634,7 +744,7 @@ export default function Reader({
                   marks={marks.filter((m) => m.page === i + 1)}
                   onSelect={select}
                   term={term}
-                  onMark={() => go(2)}
+                  onMark={() => go(3)}
                 />
               ))
             ) : (
@@ -646,8 +756,8 @@ export default function Reader({
         </div>
         <section className="side">
           <div className="sideTabs">
-            {["AI 对话", "笔记", "高亮"].map((s, i) => {
-              const I = [Sparkles, NotebookPen, Highlighter][i];
+            {["AI 对话", "速读", "笔记", "高亮"].map((s, i) => {
+              const I = [Sparkles, ScanText, NotebookPen, Highlighter][i];
               return (
                 <button
                   key={i}
@@ -656,17 +766,26 @@ export default function Reader({
                 >
                   <I />
                   {s}
-                  {i === 2 ? " " + marks.length : ""}
+                  {i === 3 ? " " + marks.length : ""}
                 </button>
               );
             })}
           </div>
           {tab === 1 ? (
+            <div className="skimReader">
+              <div className="skimReaderHead"><div><ScanText /><b>论文快速扫读</b></div><button className="btn" onClick={async () => { try { const value = await api<Paper["skim"]>(base + "/skim", { refresh: Boolean(skimData) }); if (value) { setSkimData(value); toast("已生成快速扫读"); } } catch (e) { toast((e as Error).message); } }}>生成 / 刷新</button></div>
+              {skimData ? <div className="skimGrid">{[["一句话总结", skimData.summary], ["研究问题", skimData.question], ["方法", skimData.methods], ["主要发现", skimData.findings], ["局限", skimData.limitations]].map(([label, value]) => <div key={label}><b>{label}</b><p>{value || "未知"}</p></div>)}{!!skimData.pages?.length && <p className="hint">可核对页码 · {skimData.pages.join(", ")}</p>}</div> : <div className="empty"><ScanText /><p>先生成一份结构化速读，快速判断是否值得深入阅读。</p></div>}
+            </div>
+          ) : tab === 2 ? (
             <div className="notes">
+              <div className="noteCards">
+                {noteCardKeys.map((key) => <label key={key}><b>{key}</b><textarea value={noteCards[key]} onChange={(e) => updateNoteCard(key, e.target.value)} placeholder={`写下这篇论文的${key}…`} /></label>)}
+              </div>
               <textarea
                 value={notes}
                 onChange={(e) => {
                   edit(e.target.value);
+                  setNoteCards(parseNoteCards(e.target.value));
                   sync("编辑中");
                 }}
                 onBlur={() => saveNote(notes)}
@@ -679,7 +798,7 @@ export default function Reader({
                 </button>
               </div>
             </div>
-          ) : tab === 2 ? (
+          ) : tab === 3 ? (
             <div className="chatScroll">
               {!marks.length && (
                 <div className="empty">在 PDF 上选择文字并点击「高亮」</div>
@@ -696,6 +815,59 @@ export default function Reader({
             </div>
           ) : (
             <>
+              <div className="conversationBar">
+                <button
+                  className="newConversation"
+                  onClick={startConversation}
+                  disabled={busy}
+                  title="新建对话"
+                >
+                  <Plus />
+                  新会话
+                </button>
+                <button
+                  className="conversationCurrent"
+                  onClick={() => setShowConversations((value) => !value)}
+                  disabled={busy}
+                  title="切换对话"
+                >
+                  <MessagesSquare />
+                  <span>{currentConversation.title}</span>
+                  <ChevronDown className={showConversations ? "up" : ""} />
+                </button>
+              </div>
+              {showConversations && (
+                <div className="conversationList">
+                  <div className="conversationListTitle">历史对话</div>
+                  {conversations.length ? (
+                    conversations.map((item) => (
+                      <button
+                        className={
+                          "conversationItem" +
+                          (item.id === conversationId ? " selected" : "")
+                        }
+                        key={item.id}
+                        onClick={() => openConversation(item.id)}
+                      >
+                        <span className="conversationItemText">
+                          <b>{item.title}</b>
+                          <small>{item.messages.length} 条消息</small>
+                        </span>
+                        <span
+                          className="conversationDelete"
+                          role="button"
+                          title="删除对话"
+                          onClick={(event) => deleteConversation(item.id, event)}
+                        >
+                          <Trash2 />
+                        </span>
+                      </button>
+                    ))
+                  ) : (
+                    <p className="conversationEmpty">还没有历史对话</p>
+                  )}
+                </div>
+              )}
               <div className="chatScroll">
                 {p.error && <p className="warning">{p.error}</p>}
                 {!history.length && !busy && (

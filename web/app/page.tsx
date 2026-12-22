@@ -1,5 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -28,6 +30,8 @@ import {
   Search,
   ThumbsDown,
   ThumbsUp,
+  Network,
+  GitBranch,
   Settings2,
   Sparkles,
   UploadCloud,
@@ -46,15 +50,25 @@ import {
   SavedSearch,
   sources,
   Work,
+  Watch,
+  Skim,
 } from "./lib";
 import Settings, { ModelPicker } from "./Settings";
 import { useRecommendations } from "./Recommendations";
 import Storage from "./Storage";
 import Reader from "./Reader";
+import { useDigest } from "./Digest";
 const nav = ["发现论文", "我的文献库", "阅读队列", "我的收藏", "笔记与高亮"];
 const icons = [Compass, LibraryBig, Inbox, Bookmark, Highlighter];
 type Dialog =
-  "storage" | "settings" | "import" | "details" | "history" | "delete" | null;
+  | "storage"
+  | "settings"
+  | "import"
+  | "details"
+  | "history"
+  | "delete"
+  | "compare"
+  | null;
 type SearchPreset = Pick<
   SavedSearch,
   "ai" | "sources" | "sort" | "source" | "year" | "open"
@@ -78,8 +92,12 @@ export default function Home() {
   const [library, setLib] = useState<Paper[]>([]),
     [providers, setProviders] = useState<Provider[]>([]),
     [savedSearches, setSavedSearches] = useState<SavedSearch[]>([]),
+    [watches, setWatches] = useState<Watch[]>([]),
+    [detail, setDetail] = useState<Paper | null>(null),
     [paper, read] = useState<Paper | null>(null),
-    [focus, inspect] = useState<Work | null>(null);
+    [focus, inspect] = useState<Work | null>(null),
+    [compareIds, setCompareIds] = useState<string[]>([]),
+    [compareAnswer, setCompareAnswer] = useState("");
   const [q, type] = useState(""),
     [ai, mode] = useState(false),
     [chosen, choose] = useState(sources),
@@ -96,6 +114,14 @@ export default function Home() {
     [pending, lock] = useState(false),
     [local, find] = useState(""),
     [matches, setMatches] = useState<Paper[] | null>(null);
+  const [compareQuestion, setCompareQuestion] = useState(
+    "比较这些论文的研究问题、方法、数据、主要结论和局限，并指出它们之间的差异。",
+  );
+  const [compareBusy, setCompareBusy] = useState(false);
+  const [skimBusy, setSkimBusy] = useState(false);
+  const [relations, setRelations] = useState<{ nodes: { key: string; title: string; year?: number; url?: string }[]; edges: { relation: string; key: string }[] } | null>(null);
+  const [versions, setVersions] = useState<{ version: number; date: string; title: string; url: string }[]>([]);
+  const [relationBusy, setRelationBusy] = useState(false);
   const upload = useRef<HTMLInputElement>(null),
     timer = useRef<ReturnType<typeof setTimeout> | null>(null),
     searchRef = useRef<HTMLTextAreaElement>(null),
@@ -107,14 +133,16 @@ export default function Home() {
     timer.current = setTimeout(() => tell(""), 4500);
   }
   async function refresh() {
-    const [l, m, saved] = await Promise.all([
+    const [l, m, saved, followed] = await Promise.all([
       api<Paper[]>("/papers"),
       api<Provider[]>("/providers"),
       api<SavedSearch[]>("/saved-searches"),
+      api<Watch[]>("/watches"),
     ]);
     setLib(l);
     setProviders(m);
     setSavedSearches(saved);
+    setWatches(followed);
   }
   function route() {
     const path = location.hash.slice(1);
@@ -177,9 +205,10 @@ export default function Home() {
   const savedFocus =
     focus &&
     library.find((p) => (focus.id ? p.id === focus.id : same(p, focus)));
-  const current = savedFocus
+  const baseCurrent = savedFocus
     ? { ...savedFocus, pdf: savedFocus.pdf || focus?.pdf || "" }
     : focus;
+  const current = detail && focus?.id === detail.id ? detail : baseCurrent;
   const record = current?.id ? (current as Paper) : null;
   useEffect(() => {
     if (!library.some((p) => p.status === "downloading")) return;
@@ -294,7 +323,13 @@ export default function Home() {
   }
   function details(p: Work) {
     inspect(p);
+    setDetail(null);
     modal("details");
+    if (p.id) {
+      api<Paper>("/papers/" + p.id)
+        .then(setDetail)
+        .catch((e) => toast(e.message));
+    }
   }
   function openPaper(p: Paper) {
     modal(null);
@@ -352,6 +387,79 @@ export default function Home() {
     auto.current = "";
     view(p);
   }
+  function toggleCompare(p: Paper) {
+    setCompareIds((items) =>
+      items.includes(p.id)
+        ? items.filter((id) => id !== p.id)
+        : items.length >= 8
+          ? items
+          : [...items, p.id],
+    );
+  }
+  async function compare() {
+    if (compareIds.length < 2) return;
+    setCompareBusy(true);
+    try {
+      const result = await api<{ answer: string }>("/papers/compare", {
+        ids: compareIds,
+        question: compareQuestion,
+      });
+      setCompareAnswer(result.answer);
+    } catch (e) {
+      toast((e as Error).message);
+    } finally {
+      setCompareBusy(false);
+    }
+  }
+  async function follow(kind: Watch["kind"], value: string) {
+    if (!value.trim()) return;
+    try {
+      const item = await api<Watch>("/watches", { kind, value: value.trim() });
+      setWatches((items) => [item, ...items.filter((v) => v.id !== item.id)]);
+      toast(kind === "author" ? "已关注作者" : kind === "venue" ? "已关注期刊" : "已关注搜索词");
+    } catch (e) {
+      toast((e as Error).message);
+    }
+  }
+  async function removeWatch(id: number) {
+    try {
+      await api("/watches/" + id, undefined, "DELETE");
+      setWatches((items) => items.filter((item) => item.id !== id));
+    } catch (e) {
+      toast((e as Error).message);
+    }
+  }
+  async function skim() {
+    if (!record) return;
+    setSkimBusy(true);
+    try {
+      const value = await api<Skim>("/papers/" + record.id + "/skim", { refresh: Boolean(record.skim) });
+      setDetail((item) => (item ? { ...item, skim: value } : item));
+      setLib((items) => items.map((item) => (item.id === record.id ? { ...item, skim: value } : item)));
+      toast("已生成快速扫读");
+    } catch (e) {
+      toast((e as Error).message);
+    } finally {
+      setSkimBusy(false);
+    }
+  }
+  useEffect(() => {
+    if (dialog !== "details" || !record) return;
+    setRelationBusy(true);
+    Promise.all([
+      api<typeof relations>("/papers/" + record.id + "/relations"),
+      api<typeof versions>("/papers/" + record.id + "/versions"),
+    ])
+      .then(([graph, list]) => {
+        setRelations(graph);
+        setVersions(list);
+      })
+      .catch(() => {
+        setRelations({ nodes: [], edges: [] });
+        setVersions([]);
+      })
+      .finally(() => setRelationBusy(false));
+  }, [dialog, record?.id]);
   function importFile(file?: File) {
     if (!file) return;
     task(async () => {
@@ -375,6 +483,7 @@ export default function Home() {
     );
   }
   const recommendations = useRecommendations(active, () => modal("settings"));
+  const digest = useDigest();
   const listing = tab
     ? subset(tab, matches || library)
     : result
@@ -453,6 +562,15 @@ export default function Home() {
           >
             <Bookmark fill={p?.favorite ? "currentColor" : "none"} />
           </button>
+          {tab === 1 && p && (
+            <button
+              className={"icon " + (compareIds.includes(p.id) ? "saved" : "")}
+              title={compareIds.includes(p.id) ? "取消比较" : "加入比较"}
+              onClick={() => toggleCompare(p)}
+            >
+              <Network />
+            </button>
+          )}
           <button
             className={"icon " + (p?.queued ? "saved" : "")}
             title={p?.queued ? "移出阅读队列" : "加入阅读队列"}
@@ -820,7 +938,11 @@ export default function Home() {
                       )}
                     </>
                   ) : (
-                    recommendations.header
+                    <>
+                      {digest.header}
+                      {watches.length > 0 && <section className="watchPanel"><div className="sectionTitle"><h3><Bookmark /> 正在关注</h3><small>{watches.length} 项</small></div><div className="watchChips">{watches.map((item) => <span key={item.id}>{item.kind === "author" ? "作者" : item.kind === "venue" ? "期刊" : "搜索"} · {item.value}<button className="icon" title="取消关注" onClick={() => removeWatch(item.id)}><X /></button></span>)}</div></section>}
+                      {recommendations.header}
+                    </>
                   )}
                 </>
               ) : (
@@ -829,10 +951,24 @@ export default function Home() {
                     <h2>
                       {nav[tab]} <small>{listing.length}</small>
                     </h2>
-                    <a className="cycle" href="/api/export">
-                      <Download />
-                      导出文献库
-                    </a>
+                    <div className="flex gap-2">
+                      {tab === 1 && compareIds.length >= 2 && (
+                        <button
+                          className="btn primary"
+                          onClick={() => {
+                            setCompareAnswer("");
+                            modal("compare");
+                          }}
+                        >
+                          <Network />
+                          比较选中论文（{compareIds.length}）
+                        </button>
+                      )}
+                      <a className="cycle" href="/api/export">
+                        <Download />
+                        导出文献库
+                      </a>
+                    </div>
                   </div>
                   <label className="localSearch">
                     <Search />
@@ -1002,6 +1138,30 @@ export default function Home() {
                 )}
               </>
             )}
+            {dialog === "compare" && (
+              <>
+                <h2><Network /> 跨论文比较</h2>
+                <p className="hint">已选择 {compareIds.length} 篇论文，回答会尽量标注论文编号和页码。</p>
+                <textarea
+                  className="compareQuestion"
+                  value={compareQuestion}
+                  onChange={(e) => setCompareQuestion(e.target.value)}
+                  placeholder="告诉 AI 你想比较什么…"
+                />
+                <div className="flex justify-end gap-2 mt-3">
+                  <button className="btn" onClick={() => modal(null)}>关闭</button>
+                  <button className="btn primary" disabled={compareBusy} onClick={compare}>
+                    {compareBusy ? <LoaderCircle className="spin" /> : <Sparkles />}
+                    {compareBusy ? "分析中…" : "开始比较"}
+                  </button>
+                </div>
+                {compareAnswer && (
+                  <div className="compareAnswer markdown">
+                    <Markdown remarkPlugins={[remarkGfm]}>{compareAnswer}</Markdown>
+                  </div>
+                )}
+              </>
+            )}
             {dialog === "import" && (
               <>
                 <h2>导入论文</h2>
@@ -1057,6 +1217,34 @@ export default function Home() {
                     .join(" · ")}
                 </p>
                 <p className="abstract">{current.abstract || "暂无摘要"}</p>
+                <div className="detailActions">
+                  {current.authors?.[0] && (
+                    <button className="chipButton" onClick={() => follow("author", current.authors[0])}>
+                      <Bookmark /> 关注首位作者
+                    </button>
+                  )}
+                  {current.venue && (
+                    <button className="chipButton" onClick={() => follow("venue", current.venue)}>
+                      <Bookmark /> 关注期刊 / 会议
+                    </button>
+                  )}
+                </div>
+                {(current.skim || record) && (
+                  <section className="skimPanel">
+                    <div className="sectionTitle"><h3><Sparkles /> 快速扫读</h3><button className="btn" disabled={skimBusy} onClick={skim}>{skimBusy ? <LoaderCircle className="spin" /> : <Sparkles />}{current.skim ? "重新生成" : "生成"}</button></div>
+                    {current.skim ? (
+                      <div className="skimGrid">
+                        {[["一句话总结", current.skim.summary], ["研究问题", current.skim.question], ["方法", current.skim.methods], ["主要发现", current.skim.findings], ["局限", current.skim.limitations]].map(([label, value]) => <div key={label}><b>{label}</b><p>{value || "未知"}</p></div>)}
+                        {!!current.skim.pages?.length && <p className="hint">可核对页码 · {current.skim.pages.join(", ")}</p>}
+                      </div>
+                    ) : <p className="hint">用 AI 提取论文的研究问题、方法、发现和局限。</p>}
+                  </section>
+                )}
+                {current.links && (current.links.code.length || current.links.datasets.length || current.links.other.length) > 0 && (
+                  <section className="detailLinks"><h3><Link2 /> 检测到的资源链接</h3>{[{ label: "代码", urls: current.links.code }, { label: "数据集", urls: current.links.datasets }, { label: "其他", urls: current.links.other }].map(({ label, urls }) => urls.length ? <div key={label}><b>{label}</b>{urls.map((url) => <a key={url} href={url} target="_blank" rel="noreferrer">{url}<ArrowUpRight /></a>)}</div> : null)}</section>
+                )}
+                <section className="relationPanel"><div className="sectionTitle"><h3><Network /> 论文关系</h3>{relationBusy && <LoaderCircle className="spin" />}</div>{relations?.nodes.length ? <div className="relationGraph"><div className="relationCenter"><Network /><b>{current.title}</b><small>当前论文</small></div><div className="relationNodes">{relations.nodes.map((node) => <a className="relationNode" key={node.key} href={node.url || "#"} target={node.url ? "_blank" : undefined} rel="noreferrer"><GitBranch />{node.title}<small>{node.year || ""} · {relations.edges.find((edge) => edge.key === node.key)?.relation || "相关"}</small></a>)}</div></div> : !relationBusy && <p className="hint">暂时没有可用的关联论文。</p>}</section>
+                {versions.length > 0 && <section className="versionPanel"><h3><History /> arXiv 版本</h3>{versions.map((version) => <a key={version.version} href={version.url} target="_blank" rel="noreferrer">v{version.version} · {version.date || ""}<ArrowUpRight /></a>)}</section>}
                 {current.url && (
                   <a
                     target="_blank"

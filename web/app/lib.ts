@@ -15,6 +15,8 @@ export type Work = {
   reason?: string;
   feedback?: "" | "like" | "dislike" | "read";
   id?: string;
+  skim?: Skim | null;
+  links?: PaperLinks;
 };
 export type Mark = {
   id: string;
@@ -34,6 +36,7 @@ export type ModelUsage = {
   cache_rate?: number | null;
 };
 export type Chat = {
+  conversation_id?: string;
   steps?: ReadingStep[];
   seconds?: number;
   question: string;
@@ -60,6 +63,37 @@ export type Paper = Work & {
   marks: Mark[];
   history: Chat[];
   has_notes: boolean;
+  skim?: Skim | null;
+  links?: PaperLinks;
+};
+export type Skim = {
+  summary: string;
+  question: string;
+  methods: string;
+  findings: string;
+  limitations: string;
+  pages: number[];
+};
+export type PaperLinks = {
+  code: string[];
+  datasets: string[];
+  other: string[];
+};
+export type Watch = {
+  id: number;
+  kind: "author" | "venue" | "search";
+  value: string;
+  created: number;
+};
+export type Digest = {
+  days: number;
+  start: string;
+  end: string;
+  updated: number;
+  queries: string[];
+  summary: string;
+  warnings: Record<string, string>;
+  items: Work[];
 };
 export type Provider = {
   id: string;

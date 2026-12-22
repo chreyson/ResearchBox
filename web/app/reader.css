@@ -161,6 +161,7 @@
   width: clamp(355px, 31%, 520px);
   border-left: 1px solid var(--line);
   min-height: 0;
+  position: relative;
 }
 .sideTabs {
   gap: 0;
@@ -183,6 +184,129 @@
   min-height: 0;
   overflow: auto;
   padding: 22px;
+}
+.conversationBar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 18px 8px;
+  border-bottom: 1px solid var(--line);
+  background: #fff;
+}
+.conversationBar button {
+  min-height: 32px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 5px 9px;
+  font-size: 12px;
+  color: #656560;
+}
+.conversationBar button:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+.conversationBar svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.newConversation {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--accent) !important;
+  border-color: #f4b79f !important;
+  background: #fffaf7;
+}
+.conversationCurrent {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  text-align: left;
+}
+.conversationCurrent span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+.conversationCurrent .up {
+  transform: rotate(180deg);
+}
+.conversationList {
+  position: absolute;
+  z-index: 6;
+  right: 18px;
+  top: 112px;
+  width: min(360px, calc(100% - 36px));
+  max-height: min(430px, 60vh);
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 12px 32px #26130020;
+}
+.conversationListTitle {
+  padding: 5px 8px 8px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.conversationItem {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 9px 8px;
+  border-radius: 9px;
+  text-align: left;
+}
+.conversationItem:hover,
+.conversationItem.selected {
+  background: #fff3ed;
+}
+.conversationItemText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.conversationItemText b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #383834;
+  font-size: 12px;
+  font-weight: 550;
+}
+.conversationItemText small {
+  color: var(--muted);
+  font-size: 10px;
+}
+.conversationDelete {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  color: #aaa;
+}
+.conversationDelete:hover {
+  color: #d85b3d;
+  background: #fff;
+}
+.conversationDelete svg {
+  width: 14px;
+  height: 14px;
+}
+.conversationEmpty {
+  margin: 8px;
+  color: var(--muted);
+  font-size: 12px;
 }
 .intro {
   margin: 9vh auto 0;
@@ -721,3 +845,5 @@ blockquote {
   padding-top: 8px;
   border-top: 1px solid #f0efec;
 }
+.skimReader{flex:1;min-height:0;overflow:auto;padding:20px}.skimReaderHead{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}.skimReaderHead>div{display:flex;align-items:center;gap:8px}.skimReaderHead svg{color:var(--accent)}.noteCards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;max-height:48%;overflow:auto}.noteCards label{display:flex;flex-direction:column;gap:5px;padding:10px;border:1px solid var(--line);border-radius:10px;background:#fffdfa}.noteCards label:last-child{grid-column:1/-1}.noteCards b{font-size:12px;color:#a84720}.noteCards textarea{height:68px;font-size:12px;line-height:1.6}.notes>.noteCards+textarea{min-height:170px;border-top:1px solid var(--line);padding-top:13px}
+@media (max-width:700px){.skimGrid{grid-template-columns:1fr}.digestTitle{align-items:flex-start;flex-direction:column}.digestTools{flex-wrap:wrap}.noteCards{grid-template-columns:1fr}.noteCards label:last-child{grid-column:auto}}

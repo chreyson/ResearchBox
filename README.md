@@ -10,7 +10,14 @@
 .\start.ps1
 ~~~
 
-打开 [ResearchBox](http://127.0.0.1:8765)。按 Ctrl+C 停止。首次启动会安装依赖并构建前端。前端源码或依赖变更后运行 `./start.ps1 -Build`。端口可通过 `-Port 8767` 修改。
+打开 [ResearchBox](http://127.0.0.1:8765)。在当前窗口按 Ctrl+C 可以优雅停止。首次启动会安装依赖并构建前端。前端源码或依赖变更后运行 `./start.ps1 -Build`。端口可通过 `-Port 8767` 修改。
+
+也可以在另一个 PowerShell 窗口管理服务。
+
+~~~powershell
+.\start.ps1 -Status       # 查看状态
+.\start.ps1 -Stop         # 停止当前项目的服务
+~~~
 
 ### 注册 `researchbox` 命令
 
@@ -26,12 +33,22 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 researchbox
 ~~~
 
+启动后可以在另一个终端中使用以下命令管理服务。关闭浏览器页面不会停止后端。
+
+~~~powershell
+researchbox -Status       # 查看状态和 PID
+researchbox -Stop         # 停止默认端口 8765
+researchbox stop          # 同上，也支持自然语言式命令
+~~~
+
 前端代码或依赖发生变化时，使用 `-Build` 重新构建。也可以用 `-Port` 修改端口。
 
 ~~~powershell
 researchbox -Build
 researchbox -Port 8767
 ~~~
+
+macOS 和 Linux 同样支持 `researchbox status` 和 `researchbox stop`。直接运行项目目录下的 `./start.sh stop` 也可以停止服务。
 
 该命令只注册启动脚本，不会复制或上传 `data/`、论文 PDF、数据库和密钥。项目目录移动后，请在新位置重新运行 `install.ps1`。
 

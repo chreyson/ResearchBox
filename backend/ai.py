@@ -695,6 +695,7 @@ class Question(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
     selection: str = Field(default="", max_length=6000)
     page: int = Field(default=1, ge=1)
+    conversation_id: str = Field(default="legacy", min_length=1, max_length=100)
 
 
 def prepare_reading(p, paper, req, *, query="", pages=()):
@@ -703,8 +704,15 @@ def prepare_reading(p, paper, req, *, query="", pages=()):
     if req.page > paper.count:
         raise HTTPException(422, "页码不存在")
     context = p.options["context"]
+    conversation_id = req.conversation_id or "legacy"
+    conversation_history = [
+        item
+        for item in (paper.history or [])
+        if item.get("conversation_id", "legacy") == conversation_id
+    ]
     history = "\n".join(
-        "问：" + x["question"] + "\n答：" + x["answer"] for x in paper.history[-4:]
+        "问：" + x["question"] + "\n答：" + x["answer"]
+        for x in conversation_history[-4:]
     )[-min(3500, context // 5) :]
     budget = (
         min(55000, int(context * 0.64))

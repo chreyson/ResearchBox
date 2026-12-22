@@ -4,7 +4,12 @@ import { Chat, ModelUsage, ReadingStep } from "./lib";
 
 export async function readPaper(
   base: string,
-  body: { question: string; selection: string; page: number },
+  body: {
+    question: string;
+    selection: string;
+    page: number;
+    conversation_id: string;
+  },
   signal: AbortSignal,
   onStep: (step: ReadingStep) => void,
   onDelta: (text: string) => void,
