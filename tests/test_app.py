@@ -20,7 +20,7 @@ os.environ.update(
 )
 from backend import archive, documents, sources
 from backend.main import app
-from backend.store import DB, Base, Provider, cipher, engine
+from backend.store import DB, Base, Provider, Recommendations, cipher, engine
 
 if engine.url.database != str(Path(tmp.name).resolve() / "library.db"):
     raise RuntimeError("Refusing to test against a non-temporary database")
@@ -95,6 +95,48 @@ def test_paper_round_trip(client):
         c.post("/api/papers/upload", files={"file": ("oops.pdf", b"bad")}).status_code
         == 422
     )
+
+
+def test_paper_stage_and_saved_search(client):
+    base = upload(client, pdf())
+    pid = base.rsplit("/", 1)[-1]
+    changed = client.patch(base, json={"stage": "reading"})
+    assert changed.is_success and changed.json()["stage"] == "reading"
+    assert client.patch(base, json={"stage": "done"}).json()["stage"] == "done"
+    saved = client.post(
+        "/api/saved-searches",
+        json={
+            "name": "城市热环境",
+            "query": "urban heat",
+            "ai": True,
+            "sources": ["OpenAlex"],
+            "sort": "最新发表",
+            "source": "OpenAlex",
+            "year": "2024",
+            "open": True,
+        },
+    )
+    assert saved.status_code == 200
+    item = saved.json()
+    assert item["query"] == "urban heat" and item["open"]
+    assert client.get("/api/saved-searches").json()[0]["id"] == item["id"]
+    assert client.delete(f"/api/saved-searches/{item['id']}").json() == {"ok": True}
+    assert client.get(f"/api/papers/{pid}").json()["stage"] == "done"
+
+
+def test_recommendation_feedback(client):
+    with DB.begin() as db:
+        db.add(
+            Recommendations(
+                id=1,
+                feed={"items": [{"title": "A", "feedback": ""}], "profile": "x"},
+            )
+        )
+    response = client.patch(
+        "/api/recommendations/feedback", json={"index": 0, "value": "dislike"}
+    )
+    assert response.is_success
+    assert response.json()["items"][0]["feedback"] == "dislike"
 
 
 def test_dedup():

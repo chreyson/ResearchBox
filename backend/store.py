@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from cryptography.fernet import Fernet
 from dotenv import load_dotenv
-from sqlalchemy import JSON, URL, Float, Text, create_engine, text
+from sqlalchemy import JSON, URL, Float, Text, create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, sessionmaker
 from sqlalchemy.orm import mapped_column as col
 
@@ -66,6 +66,7 @@ class Paper(Base):
     updated: Mapped[float] = col(Float, default=time.time, onupdate=time.time)
     queued: Mapped[bool] = col(default=True)
     favorite: Mapped[bool] = col(default=False)
+    stage: Mapped[str] = col(default="inbox", server_default="inbox")
     page: Mapped[int] = col(default=1)
     count: Mapped[int] = col(default=0)
     notes: Mapped[str] = col(Text, default="")
@@ -83,6 +84,7 @@ class Paper(Base):
             updated=self.updated,
             queued=self.queued,
             favorite=self.favorite,
+            stage=self.stage or "inbox",
             page=self.page,
             count=self.count,
             has_notes=bool(self.notes or self.marks),
@@ -133,6 +135,24 @@ class Recommendations(Base):
     feed: Mapped[dict] = col(JSON)
 
 
+class SavedSearch(Base):
+    __tablename__ = "saved_searches"
+    id: Mapped[int] = col(primary_key=True, autoincrement=True)
+    created: Mapped[float] = col(Float, default=time.time)
+    name: Mapped[str] = col(Text)
+    query: Mapped[str] = col(Text)
+    options: Mapped[dict] = col(JSON)
+
+    def view(self):
+        return {
+            "id": self.id,
+            "created": self.created,
+            "name": self.name,
+            "query": self.query,
+            **(self.options or {}),
+        }
+
+
 class Call(Base):
     __tablename__ = "calls"
     id: Mapped[int] = col(primary_key=True)
@@ -144,6 +164,10 @@ def setup():
     cipher()
     Base.metadata.create_all(engine)
     with engine.begin() as c:
+        columns = {column["name"] for column in inspect(engine).get_columns("papers")}
+        if "stage" not in columns:
+            c.execute(text("ALTER TABLE papers ADD COLUMN stage VARCHAR DEFAULT 'inbox'"))
+            c.execute(text("UPDATE papers SET stage = 'inbox' WHERE stage IS NULL"))
         if engine.dialect.name == "postgresql":
             c.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
             c.execute(

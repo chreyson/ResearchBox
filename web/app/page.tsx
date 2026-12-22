@@ -26,6 +26,8 @@ import {
   Quote,
   Trash2,
   Search,
+  ThumbsDown,
+  ThumbsUp,
   Settings2,
   Sparkles,
   UploadCloud,
@@ -35,7 +37,16 @@ import {
   ArrowLeft,
   FileUp,
 } from "lucide-react";
-import { api, Paper, Provider, Result, same, sources, Work } from "./lib";
+import {
+  api,
+  Paper,
+  Provider,
+  Result,
+  same,
+  SavedSearch,
+  sources,
+  Work,
+} from "./lib";
 import Settings, { ModelPicker } from "./Settings";
 import { useRecommendations } from "./Recommendations";
 import Storage from "./Storage";
@@ -44,6 +55,17 @@ const nav = ["发现论文", "我的文献库", "阅读队列", "我的收藏", 
 const icons = [Compass, LibraryBig, Inbox, Bookmark, Highlighter];
 type Dialog =
   "storage" | "settings" | "import" | "details" | "history" | "delete" | null;
+type SearchPreset = Pick<
+  SavedSearch,
+  "ai" | "sources" | "sort" | "source" | "year" | "open"
+>;
+const stageLabels: Record<Paper["stage"], string> = {
+  inbox: "待处理",
+  reading: "阅读中",
+  done: "已读",
+  snoozed: "稍后",
+  archived: "已归档",
+};
 function by(p: Work) {
   return p.authors.length
     ? p.authors.slice(0, 3).join(", ") + (p.authors.length > 3 ? " et al." : "")
@@ -55,6 +77,7 @@ export default function Home() {
     [dialog, modal] = useState<Dialog>(null);
   const [library, setLib] = useState<Paper[]>([]),
     [providers, setProviders] = useState<Provider[]>([]),
+    [savedSearches, setSavedSearches] = useState<SavedSearch[]>([]),
     [paper, read] = useState<Paper | null>(null),
     [focus, inspect] = useState<Work | null>(null);
   const [q, type] = useState(""),
@@ -84,12 +107,14 @@ export default function Home() {
     timer.current = setTimeout(() => tell(""), 4500);
   }
   async function refresh() {
-    const [l, m] = await Promise.all([
+    const [l, m, saved] = await Promise.all([
       api<Paper[]>("/papers"),
       api<Provider[]>("/providers"),
+      api<SavedSearch[]>("/saved-searches"),
     ]);
     setLib(l);
     setProviders(m);
+    setSavedSearches(saved);
   }
   function route() {
     const path = location.hash.slice(1);
@@ -184,12 +209,18 @@ export default function Home() {
     only(false);
     limit("");
   }
-  async function query(value = q) {
+  async function query(value = q, preset?: SearchPreset) {
     if (!value.trim() || busy) return;
-    if (ai && !active) {
+    const useAi = preset?.ai ?? ai;
+    const useSources = preset?.sources ?? chosen;
+    if (useAi && !active) {
       type(value);
       modal("settings");
       return;
+    }
+    if (preset) {
+      mode(useAi);
+      choose(useSources);
     }
     jump(0);
     type(value);
@@ -205,13 +236,49 @@ export default function Home() {
     remember(list);
     localStorage.setItem("recent", JSON.stringify(list));
     try {
-      const r = await api<Result>("/search", { q: value, ai, sources: chosen });
+      const r = await api<Result>("/search", {
+        q: value,
+        ai: useAi,
+        sources: useSources,
+      });
       if (n === sequence.current) show(r);
     } catch (e) {
       toast((e as Error).message);
     } finally {
       if (n === sequence.current) wait(false);
     }
+    if (preset) {
+      order(preset.sort || "相关性");
+      since(preset.year || "");
+      only(Boolean(preset.open));
+      limit(preset.source || "");
+    }
+  }
+  async function saveSearch() {
+    if (!q.trim()) return;
+    try {
+      const item = await api<SavedSearch>("/saved-searches", {
+        name: q.trim(),
+        query: q.trim(),
+        ai,
+        sources: chosen,
+        sort,
+        source,
+        year,
+        open,
+      });
+      setSavedSearches((items) => [item, ...items.filter((v) => v.id !== item.id)]);
+      toast("已保存搜索条件");
+    } catch (e) {
+      toast((e as Error).message);
+    }
+  }
+  function runSaved(item: SavedSearch) {
+    query(item.query, item);
+  }
+  async function setStage(p: Paper, stage: Paper["stage"]) {
+    await api<Paper>("/papers/" + p.id, { stage }, "PATCH");
+    toast("已标记为" + stageLabels[stage]);
   }
   async function task(fn: () => Promise<void>) {
     if (pending) return;
@@ -302,7 +369,7 @@ export default function Home() {
     return l.filter(
       (p) =>
         i === 1 ||
-        (i === 2 && p.queued) ||
+        (i === 2 && p.queued && !["done", "archived", "snoozed"].includes(p.stage)) ||
         (i === 3 && p.favorite) ||
         (i === 4 && p.has_notes),
     );
@@ -364,6 +431,7 @@ export default function Home() {
                 {ready ? "第 " + p.page + " / " + p.count + " 页" : "PDF"}
               </span>
             )}
+            {p?.stage && <span className="stageTag">{stageLabels[p.stage]}</span>}
           </div>
           {work.reason && (
             <p className="reason">
@@ -411,6 +479,31 @@ export default function Home() {
               <Trash2 />
             </button>
           )}
+          {!tab && !result && (
+            <>
+              <button
+                className={"icon " + (work.feedback === "read" ? "saved" : "")}
+                title="标记已读"
+                onClick={() => recommendations.feedback(i, work.feedback === "read" ? "" : "read")}
+              >
+                <Check />
+              </button>
+              <button
+                className={"icon " + (work.feedback === "like" ? "saved" : "")}
+                title="推荐这类论文"
+                onClick={() => recommendations.feedback(i, work.feedback === "like" ? "" : "like")}
+              >
+                <ThumbsUp fill={work.feedback === "like" ? "currentColor" : "none"} />
+              </button>
+              <button
+                className={"icon " + (work.feedback === "dislike" ? "saved" : "")}
+                title="减少类似推荐"
+                onClick={() => recommendations.feedback(i, work.feedback === "dislike" ? "" : "dislike")}
+              >
+                <ThumbsDown fill={work.feedback === "dislike" ? "currentColor" : "none"} />
+              </button>
+            </>
+          )}
           <button
             className="btn readBtn"
             disabled={pending || loading}
@@ -436,7 +529,10 @@ export default function Home() {
           p={paper}
           providers={providers}
           toast={toast}
-          back={() => jump(tab)}
+          back={() => {
+            refresh().catch((e) => toast(e.message));
+            jump(tab);
+          }}
           settings={() => modal("settings")}
           refresh={refresh}
         />
@@ -490,6 +586,17 @@ export default function Home() {
               ))}
               {!recent.length && (
                 <span className="emptyHistory">暂无搜索记录</span>
+              )}
+              {savedSearches.length > 0 && (
+                <>
+                  <div className="sectionLabel savedSearchLabel">已保存搜索</div>
+                  {savedSearches.slice(0, 3).map((item) => (
+                    <button key={item.id} onClick={() => runSaved(item)}>
+                      <Bookmark />
+                      <span>{item.name}</span>
+                    </button>
+                  ))}
+                </>
               )}
             </div>
             <div className="railBottom">
@@ -661,6 +768,10 @@ export default function Home() {
                           </button>
                           搜索结果 <small>{listing.length}</small>
                         </h2>
+                        <button className="cycle" onClick={saveSearch}>
+                          <Bookmark />
+                          保存搜索
+                        </button>
                       </div>
                       <div className="filters">
                         <select
@@ -848,6 +959,33 @@ export default function Home() {
                       {v}
                     </button>
                   ))}
+                  {savedSearches.length > 0 && (
+                    <>
+                      <h3 className="modalSubhead">已保存搜索</h3>
+                      {savedSearches.map((item) => (
+                        <div className="savedSearchRow" key={item.id}>
+                          <button onClick={() => runSaved(item)}>
+                            <Bookmark />
+                            {item.name}
+                          </button>
+                          <button
+                            className="icon"
+                            title="删除保存的搜索"
+                            onClick={async () => {
+                              try {
+                                await api("/saved-searches/" + item.id, undefined, "DELETE");
+                                setSavedSearches((items) => items.filter((v) => v.id !== item.id));
+                              } catch (e) {
+                                toast((e as Error).message);
+                              }
+                            }}
+                          >
+                            <Trash2 />
+                          </button>
+                        </div>
+                      ))}
+                    </>
+                  )}
                 </div>
                 {recent.length ? (
                   <button
@@ -948,6 +1086,23 @@ export default function Home() {
                     <Bookmark />
                     {record?.favorite ? "取消收藏" : "收藏"}
                   </button>
+                  {record && (
+                    <div className="stageActions" aria-label="阅读状态">
+                      {(["inbox", "reading", "done", "snoozed", "archived"] as const).map((stage) => (
+                        <button
+                          key={stage}
+                          className={record.stage === stage ? "on" : ""}
+                          onClick={() =>
+                            task(async () => {
+                              await setStage(record, stage);
+                            })
+                          }
+                        >
+                          {stageLabels[stage]}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   <button
                     className="btn"
                     onClick={() => toggle(current, "queued")}

@@ -34,6 +34,7 @@ from .store import (
     Paper,
     Provider,
     Recommendations,
+    SavedSearch,
     cipher,
     identity,
     setup,
@@ -172,6 +173,31 @@ def recommend(req: ResearchProfile, db: Database):
         raise HTTPException(
             404, f"近 {req.days} 天未找到匹配的论文，请尝试扩大时间范围或调整研究描述。"
         )
+    old = db.get(Recommendations, 1)
+    previous = old.feed.get("items", []) if old else []
+    previous_feedback = {
+        (item.get("doi") or item.get("arxiv") or item.get("pmid") or item.get("title")): item.get("feedback", "")
+        for item in previous
+        if item.get("feedback")
+    }
+    seen = {
+        (item.get("doi") or item.get("arxiv") or item.get("pmid") or item.get("title"))
+        for item in previous
+        if item.get("feedback") in {"read", "dislike"}
+    }
+    rows = [
+        {
+            **item,
+            "feedback": previous_feedback.get(
+                item.get("doi") or item.get("arxiv") or item.get("pmid") or item.get("title"),
+                "",
+            ),
+        }
+        for item in rows
+        if (item.get("doi") or item.get("arxiv") or item.get("pmid") or item.get("title")) not in seen
+    ]
+    if not rows:
+        raise HTTPException(404, "符合条件的论文都已处理，请扩大时间范围或调整研究描述")
     feed = {
         "profile": profile,
         "days": req.days,
@@ -185,6 +211,67 @@ def recommend(req: ResearchProfile, db: Database):
     db.merge(Recommendations(id=1, feed=feed))
     db.commit()
     return feed
+
+
+class RecommendationFeedback(BaseModel):
+    index: int = Field(ge=0)
+    value: Literal["", "like", "dislike", "read"]
+
+
+@api.patch("/recommendations/feedback")
+def recommendation_feedback(req: RecommendationFeedback, db: Database):
+    saved = db.get(Recommendations, 1)
+    if not saved or req.index >= len(saved.feed.get("items", [])):
+        raise HTTPException(404, "推荐论文不存在")
+    feed = dict(saved.feed)
+    items = list(feed.get("items", []))
+    items[req.index] = {**items[req.index], "feedback": req.value}
+    feed["items"] = items
+    saved.feed = feed
+    db.commit()
+    return feed
+
+
+class SavedSearchInput(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    query: str = Field(min_length=1, max_length=500)
+    ai: bool = False
+    sources: list[str] = Field(default_factory=list, max_length=5)
+    sort: str = "相关性"
+    source: str = ""
+    year: str = ""
+    open: bool = False
+
+
+@api.get("/saved-searches")
+def saved_searches(db: Database):
+    return [item.view() for item in db.query(SavedSearch).order_by(SavedSearch.created.desc())]
+
+
+@api.post("/saved-searches")
+def save_search(req: SavedSearchInput, db: Database):
+    name = req.name.strip()
+    query = req.query.strip()
+    if not name or not query:
+        raise HTTPException(422, "搜索名称和关键词不能为空")
+    item = SavedSearch(
+        name=name,
+        query=query,
+        options=req.model_dump(exclude={"name", "query"}),
+    )
+    db.add(item)
+    db.commit()
+    return item.view()
+
+
+@api.delete("/saved-searches/{sid}")
+def delete_saved_search(sid: int, db: Database):
+    item = db.get(SavedSearch, sid)
+    if not item:
+        raise HTTPException(404, "保存的搜索不存在")
+    db.delete(item)
+    db.commit()
+    return {"ok": True}
 
 
 @api.get("/providers")
@@ -471,6 +558,7 @@ class Change(BaseModel):
     page: int | None = Field(default=None, ge=1)
     favorite: bool | None = None
     queued: bool | None = None
+    stage: Literal["inbox", "reading", "done", "snoozed", "archived"] | None = None
 
 
 @api.patch("/papers/{pid}")

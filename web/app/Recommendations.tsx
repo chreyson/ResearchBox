@@ -66,6 +66,16 @@ export function useRecommendations(
     }
   }
 
+  async function feedback(index: number, value: "" | "like" | "dislike" | "read") {
+    if (!feed) return;
+    try {
+      const result = await api<Feed>("/recommendations/feedback", { index, value }, "PATCH");
+      setFeed(result);
+    } catch (e) {
+      warn((e as Error).message);
+    }
+  }
+
   const header = (
     <section aria-label="精选论文" aria-busy={working || loading}>
       <div className="sectionTitle feedTitle">
@@ -213,5 +223,5 @@ export function useRecommendations(
       )}
     </section>
   );
-  return { header, items: feed?.items || [] };
+  return { header, items: feed?.items || [], feedback };
 }

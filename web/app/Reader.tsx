@@ -23,7 +23,7 @@ import {
   MessageSquarePlus,
 } from "lucide-react";
 import { readPaper, ReadingActivity } from "./ReadingActivity";
-import { api, ModelUsage, ReadingStep, Mark, Paper, Provider } from "./lib";
+import { api, Chat, ModelUsage, ReadingStep, Mark, Paper, Provider } from "./lib";
 
 type Pdf = typeof import("pdfjs-dist");
 type Props = {
@@ -235,7 +235,8 @@ export default function Reader({
     [marks, mark] = useState(p.marks),
     [notes, edit] = useState(p.notes),
     [saved, sync] = useState(""),
-    [tab, go] = useState(0);
+    [tab, go] = useState(0),
+    [stage, setStage] = useState(p.stage || "inbox");
   const [q, type] = useState(""),
     [history, add] = useState(p.history),
     [busy, wait] = useState(false),
@@ -250,6 +251,34 @@ export default function Reader({
   const [draft, setDraft] = useState("");
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
+  useEffect(() => {
+    if (stage === "inbox") {
+      api(base, { stage: "reading" }, "PATCH")
+        .then(() => setStage("reading"))
+        .catch(() => {});
+    }
+  }, [base]);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement;
+      if (target.closest("input, textarea, button, select")) return;
+      if (event.key === "ArrowRight" || event.key.toLowerCase() === "j") {
+        event.preventDefault();
+        jump(page + 1);
+      } else if (event.key === "ArrowLeft" || event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        jump(page - 1);
+      } else if (event.key.toLowerCase() === "n") {
+        event.preventDefault();
+        go(1);
+      } else if (event.key.toLowerCase() === "h") {
+        event.preventDefault();
+        go(2);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [page, p.count]);
   const scroll = useRef<HTMLDivElement>(null),
     input = useRef<HTMLTextAreaElement>(null),
     bottom = useRef<HTMLDivElement>(null),
@@ -426,6 +455,24 @@ export default function Reader({
       wait(false);
     }
   }
+  function saveAnswer(message: Chat) {
+    const pages = (message.refs?.length ? message.refs : message.context_pages || [])
+      .map((n) => `第 ${n} 页`)
+      .join("、");
+    const block = `## ${message.question}\n\n${message.answer}${pages ? `\n\n来源：${pages}` : ""}`;
+    edit((current) => (current.trim() ? current.trimEnd() + "\n\n" + block : block));
+    go(1);
+    toast("已加入笔记");
+  }
+  async function markDone() {
+    try {
+      await api(base, { stage: "done" }, "PATCH");
+      setStage("done");
+      toast("已标记为已读");
+    } catch (e) {
+      toast((e as Error).message);
+    }
+  }
   async function lookup(value: string) {
     match(value);
     if (!value) {
@@ -481,6 +528,12 @@ export default function Reader({
         >
           <Download />
         </a>
+        <button
+          className={"btn readerDone " + (stage === "done" ? "saved" : "")}
+          onClick={markDone}
+        >
+          {stage === "done" ? "已读" : "标记已读"}
+        </button>
         <button title="模型设置" className="icon" onClick={settings}>
           <Settings2 />
         </button>
@@ -709,6 +762,10 @@ export default function Reader({
                           P.{n}
                         </button>
                       ))}
+                      <button className="saveAnswer" onClick={() => saveAnswer(m)}>
+                        <NotebookPen />
+                        加入笔记
+                      </button>
                     </div>
                   </div>
                 ))}

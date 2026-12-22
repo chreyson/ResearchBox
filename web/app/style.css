@@ -7,9 +7,13 @@
   --accent: #e65823;
   --light: #fff0e7;
   --rail: 232px;
+  --soft-shadow: 0 8px 28px rgba(75, 39, 17, 0.07);
 }
 * {
   box-sizing: border-box;
+}
+html {
+  scroll-behavior: smooth;
 }
 body {
   margin: 0;
@@ -43,6 +47,10 @@ button:disabled {
 button:hover:not(:disabled),
 a:hover {
   color: var(--accent);
+}
+button:active:not(:disabled),
+a:active {
+  transform: translateY(1px);
 }
 svg {
   width: 18px;
@@ -255,6 +263,55 @@ h2 small {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.stageTag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #f7f6f4;
+  color: #777672;
+  font-size: 11px;
+}
+.savedSearchLabel {
+  margin-top: 14px;
+}
+.modalSubhead {
+  margin: 20px 0 8px;
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.savedSearchRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.savedSearchRow > button:first-child {
+  flex: 1;
+  justify-content: flex-start;
+  min-width: 0;
+}
+.stageActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  width: 100%;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.stageActions button {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 5px 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.stageActions button.on {
+  border-color: #f4b69c;
+  color: var(--accent);
+  background: var(--light);
+}
 .emptyHistory {
   font-size: 13px;
   color: #a4a39f;
@@ -329,6 +386,7 @@ main {
   gap: 25px;
   padding-bottom: 6px;
   z-index: 3;
+  animation: panelIn 0.45s ease both;
 }
 .hero h1 {
   font-size: clamp(29px, 2.45vw, 38px);
@@ -346,11 +404,13 @@ main {
     0 2px 5px #74330c0d;
   background: #fff;
   border: 1px solid #fff8ee;
+  transition: box-shadow 0.2s ease, transform 0.2s ease;
 }
 .searchBox:focus-within {
   box-shadow:
     0 0 0 2px #ff935f88,
     0 5px 24px #823a1528;
+  transform: translateY(-2px);
 }
 .searchBox textarea {
   width: 100%;
@@ -431,6 +491,7 @@ main {
   box-shadow: 0 5px 25px #23120017;
   border-radius: 12px;
   border: 1px solid var(--line);
+  animation: panelIn 0.16s ease both;
 }
 .dropdown label,
 .dropdown button {
@@ -473,9 +534,18 @@ main {
   flex-shrink: 0;
 }
 .rowPaper {
+  position: relative;
   padding: 24px 2px;
   border-bottom: 1px solid var(--line);
   gap: 21px;
+  transition: background 0.18s ease, padding 0.18s ease;
+}
+.rowPaper:hover {
+  padding-inline: 12px;
+  background: linear-gradient(90deg, #fffaf7, #ffffff 68%);
+}
+.rowPaper:hover .actions {
+  opacity: 1;
 }
 .paperName {
   font-size: 18px;
@@ -538,6 +608,8 @@ main {
 .actions {
   gap: 4px;
   flex-shrink: 0;
+  opacity: 0.76;
+  transition: opacity 0.18s ease;
 }
 .actions .icon {
   color: #767775;
@@ -640,6 +712,7 @@ main {
   padding: 29px;
   border-radius: 19px;
   box-shadow: 0 20px 100px #33210f33;
+  animation: panelIn 0.2s ease both;
 }
 .close {
   position: absolute;
@@ -736,6 +809,39 @@ main {
   background: #333331;
   box-shadow: 0 5px 20px #0002;
   max-width: 85vw;
+  animation: toastIn 0.2s ease both;
+}
+
+@keyframes panelIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes toastIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+  }
 }
 
 .feedTitle {

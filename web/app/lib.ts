@@ -13,6 +13,7 @@ export type Work = {
   citations: number | null;
   date?: string;
   reason?: string;
+  feedback?: "" | "like" | "dislike" | "read";
   id?: string;
 };
 export type Mark = {
@@ -52,6 +53,7 @@ export type Paper = Work & {
   error: string;
   queued: boolean;
   favorite: boolean;
+  stage: "inbox" | "reading" | "done" | "snoozed" | "archived";
   count: number;
   page: number;
   notes: string;
@@ -78,6 +80,18 @@ export type Result = {
   items: Work[];
   warnings: Record<string, string>;
   terms: string[];
+};
+export type SavedSearch = {
+  id: number;
+  created: number;
+  name: string;
+  query: string;
+  ai: boolean;
+  sources: string[];
+  sort: string;
+  source: string;
+  year: string;
+  open: boolean;
 };
 export const sources = [
   "OpenAlex",
