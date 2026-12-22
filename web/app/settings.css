@@ -588,3 +588,51 @@
     max-width: none;
   }
 }
+
+/* Settings visual refinement */
+.modal.providerModal {
+  width: min(860px, 94vw);
+  border-radius: 18px;
+  overflow: hidden;
+  background: #fff;
+}
+.settingsHeader {
+  min-height: 68px;
+  padding: 17px 22px;
+  background: rgba(255, 255, 255, 0.96);
+}
+.settingsHeader h2 { letter-spacing: -0.4px; }
+.settingsHeader .logLink { border-radius: 8px; padding: 7px 9px; }
+.settingsHeader .logLink:hover { background: #f7f6f3; }
+.providerLayout { grid-template-columns: 218px minmax(0, 1fr); }
+.providers { background: #fbfaf8; padding: 20px 12px; }
+.vendor, .addVendor { border-radius: 11px; }
+.vendor:hover, .addVendor:hover { background: #f5f3ef; }
+.vendor.selectedVendor, .addVendor.on { color: var(--accent-strong); background: var(--light); box-shadow: inset 3px 0 0 var(--accent); }
+.selectedVendor .vendorIcon { border-color: #f1bea3; box-shadow: 0 3px 8px rgba(223, 91, 37, 0.08); }
+.providerBody { padding: 26px 30px; }
+.providerBody h3 { letter-spacing: -0.3px; }
+.presets button { border: 1px solid var(--line); background: #fafaf8; border-radius: 8px; }
+.presets button:hover { border-color: #efb292; background: #fff9f6; color: var(--accent-strong); }
+.providerBody .btn { border-radius: 9px; }
+.modelsTitle { margin-top: 24px; padding-top: 20px; }
+.modelRow { padding: 14px 0; }
+.modelRow:hover { background: linear-gradient(90deg, #fffaf7, transparent); }
+.modelRow .icon:hover { background: #fff0e7; color: var(--accent-strong); }
+.enabled { color: var(--success); }
+.noModels { border-color: #e0dfda; background: #fcfbf9; }
+.providerNotice { padding: 10px 12px; border-radius: 9px; background: #f3faf6; }
+.providerNotice.warning { background: #fff6f0; }
+.modelPicker { border-color: var(--line); background: #fafaf8; border-radius: 10px; }
+.modelPicker[aria-expanded="true"], .modelPicker:hover:not(:disabled) { border-color: #efb292; background: #fff7f2; color: var(--accent-strong); }
+.modelPopup { border-radius: 14px; box-shadow: var(--float-shadow); }
+.modelChoice:hover { background: #f7f5f2; }
+.modelChoice.chosenModel { color: var(--accent-strong); background: var(--light); }
+.privacy { background: #fbfaf8; padding: 13px 22px; }
+
+@media (max-width: 650px) {
+  .modal.providerModal { width: min(96vw, 620px); border-radius: 15px; }
+  .providerBody { padding: 18px; }
+  .providers { background: #fbfaf8; }
+  .privacy { padding-inline: 17px; }
+}

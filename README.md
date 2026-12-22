@@ -105,6 +105,10 @@ researchbox-cli search "urban heat island" --ai --json
 researchbox-cli papers list --stage reading --json
 researchbox-cli papers import https://doi.org/10.1000/example --no-queue --json
 researchbox-cli papers text PAPER_ID --page 1 --page 2 --json
+researchbox-cli papers ocr PAPER_ID --status --json
+researchbox-cli papers ocr PAPER_ID --install --json
+researchbox-cli papers ocr PAPER_ID --json
+researchbox-cli papers ocr PAPER_ID --stop --json
 researchbox-cli read PAPER_ID "总结这篇论文的主要贡献" --conversation agent-1
 researchbox-cli conversations list PAPER_ID --json
 researchbox-cli notes set PAPER_ID --file notes.md --json
@@ -121,7 +125,10 @@ researchbox-cli api GET storage --json
 - **删除文献** 在「我的文献库」点击论文右侧的垃圾桶并确认。会删除应用内的 PDF 副本、笔记、高亮、阅读记录和对话，同时从队列与收藏移除。操作不可撤销，原始文件及已有备份不变。正在下载时请等下载结束。论文仍可能出现在公开搜索和精选推荐里。
 - **AI 搜索** 将问题改写为两个英文检索式，按标题、摘要、来源和可用全文初排，模型再对前 10 个候选排序并说明理由。其余结果标示检索词匹配。模型排序失败时仍保留数据库结果。部分数据库可能限流，可在根目录的 .env 配置 OPENALEX_API_KEY 和 S2_API_KEY。
 - **导入论文** 可输入论文编号、网页或 PDF 链接，也可拖入本机 PDF。网页导入读取标准 citation 元数据。没有公开 PDF 时，可在详情里上传有权使用的文件。网络下载仅访问公网、校验每次重定向并限制文件为 50 MB。最多支持 1200 页，受密码保护的 PDF 需先自行解锁。
-- **阅读** 支持缩放、页码、正文搜索、选区解释与翻译、带批注的高亮、自动保存的笔记和对话。选区限定在单页。阅读进度和高亮按 PDF 实际页序保存。扫描件可以显示，暂未接入 OCR。回答引用的页码会校验是否来自提供给模型的片段，但仍需自行核对论断。模型没有明确标注页码时，只列出检索参考页。
+- **阅读** 支持缩放、页码、正文搜索、选区解释与翻译、带批注的高亮、自动保存的笔记和对话。选区限定在单页。阅读进度和高亮按 PDF 实际页序保存。扫描件可按需运行本地 OCR。回答引用的页码会校验是否来自提供给模型的片段，但仍需自行核对论断。模型没有明确标注页码时，只列出检索参考页。回答失败时可以保留问题后重新尝试，已有回答可以复制或重新生成。
+- **文献库全文检索** 会对标题、作者、摘要、期刊、正文、笔记、高亮和 DOI 等字段进行加权排序，并显示命中摘要。搜索 API 和 CLI 的 `papers list --query` 使用同一套排序。
+- **跨论文比较** 可以从文献库选择 2 至 8 篇已导入论文，流式生成带比较表的 Markdown 回答，并按论文编号和页码标注证据。CLI 支持 `researchbox-cli compare PAPER_ID_A PAPER_ID_B --stream`。
+- **引用管理** 支持在阅读器复制 BibTeX、下载 RIS，也可以从文献库批量导出 JSON、BibTeX 或 RIS。API 提供 `/api/papers/{id}/citation`、`/api/citations?ids=...` 和 `/api/export?format=...`。
 - **研究整理** 文献库中的论文可以标记为待处理、阅读中、已读、稍后或已归档。阅读器会在打开论文时记录为阅读中，可在顶部直接标记已读。AI 回答可以一键加入论文笔记，保留回答和引用页码。
 - **保存搜索** 搜索结果页可以保存关键词、来源、AI 模式、排序和筛选条件。保存的搜索会出现在侧栏和搜索历史弹窗中，可再次运行或删除。
 - **推荐反馈** 精选论文支持标记为感兴趣或不感兴趣。已读和不感兴趣的推荐会从后续同一研究描述的更新中排除，避免反复出现。
@@ -159,6 +166,14 @@ researchbox-cli api GET storage --json
 
 后端使用 Fernet 加密模型密钥。主密钥由 MASTER_KEY 提供，未配置时首次启动生成 data/master.key。请限制数据目录的访问权限，能同时读取数据库和主密钥的人可以解密凭据。调用记录保留模型、任务、时间、用量及脱敏错误。导出的文献库 JSON 不含密钥或 PDF。
 
+### 本地扫描件 OCR
+
+打开已导入的 PDF，阅读器会提示没有文字层的页数。首次点击「下载并识别」会从 Tesseract 官方 `tessdata_fast` 仓库获取英文和简体中文语言包并在本机校验。以后点击「本地识别」即可离线使用。引擎由 Python 依赖 PyMuPDF 提供，无需另装 Tesseract 程序、配置 API Key 或使用显卡。已安装旧版本的用户请先更新依赖并重新构建前端。
+
+- **离线安装** 可手动将官方 [eng.traineddata](https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/eng.traineddata) 和 [chi_sim.traineddata](https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/chi_sim.traineddata) 放入项目 `data/tessdata/`，然后刷新阅读器。自定义 `DATA_DIR` 时使用其下的 `tessdata/`，Docker 中为 `/data/tessdata/`。也可将 `TESSDATA_PREFIX` 设为已有语言包所在目录。只放一个文件时可用对应语言识别。语言包独立于文献库，切换文献库目录时不会移动。
+- **后台任务** 每次处理一篇，逐页提交。离开阅读器后任务继续，点击「停止」会在当前页结束后暂停。重新打开论文可继续未完成的页面，空白页可点「重试空页」。CLI 启动后立即返回，用 `--status` 查看进度，`--install` 允许下载缺失的语言包，`--retry-empty` 同时重试未识别到文字的页面。
+- **内容与隐私** 只对未提取到文字的整页识别，跳过已有文本的页面，包括带可提取页眉的扫描页。OCR 不调用模型厂商或远程识别服务。识别文字与位置保存在本地文献库，可供选字、高亮、检索和问答使用，下载原文仍是原始 PDF。主动使用 AI 问答或速读时，相关文本会按模型配置发送给所选厂商。公式、表格、多栏及模糊扫描页请对照原文核实。
+
 ## Docker Compose
 
 复制 .env.example 为 .env，设置随机的 POSTGRES_PASSWORD，建议使用 32 字节随机十六进制字符串。可以使用下面的命令生成。已有数据库请保持密码一致。
@@ -174,7 +189,7 @@ docker compose logs -f app worker
 
 ## 备份和恢复
 
-「我的文献库」可导出元数据、笔记、高亮和对话 JSON。完整备份使用以下命令，先等下载结束并停止应用。归档包含 PDF、笔记、对话、研究描述、精选推荐及加密后的密钥，需另行保管原主密钥。只恢复自己信任的归档。
+「我的文献库」可导出元数据、笔记、高亮和对话 JSON。完整备份使用以下命令，先等下载及 OCR 结束并停止应用。归档包含 PDF、OCR 文字和坐标、笔记、对话、研究描述、精选推荐及加密后的密钥，需另行保管原主密钥。只恢复自己信任的归档。
 
 ~~~powershell
 .\.venv\Scripts\python.exe -m backend.archive backup library.zip
@@ -196,7 +211,10 @@ FastAPI 接口说明在 [本机 API 文档](http://127.0.0.1:8765/docs)，所有
 uv pip install -r requirements-test.txt
 .\.venv\Scripts\python.exe -m pytest -q tests
 .\.venv\Scripts\python.exe -m tests.browser
+.\.venv\Scripts\python.exe -m tests.browser_ocr
 ~~~
+
+OCR 浏览器回归脚本使用模拟识别结果。pytest 检测到英文语言包后会实际识别纯图片 PDF，两个语言包齐全时还会验证中英文混排、中文路径、选字坐标、正文检索和跳过原生文字页。语言包缺失时跳过对应测试，不会自动下载模型。
 
 浏览器测试需要已构建前端和本机 Chrome，也可通过 BROWSER_CHANNEL 切换浏览器。测试使用临时数据库、生成的两页 PDF 和本机模拟模型。不会修改日常文献库，也不会调用付费 API。
 

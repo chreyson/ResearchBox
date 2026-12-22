@@ -14,6 +14,7 @@ import {
   Compass,
   Database,
   Download,
+  Copy,
   FileText,
   FolderOpen,
   Highlighter,
@@ -43,6 +44,7 @@ import {
 } from "lucide-react";
 import {
   api,
+  comparePapers,
   Paper,
   Provider,
   Result,
@@ -118,14 +120,17 @@ export default function Home() {
     "比较这些论文的研究问题、方法、数据、主要结论和局限，并指出它们之间的差异。",
   );
   const [compareBusy, setCompareBusy] = useState(false);
+  const [compareSteps, setCompareSteps] = useState<string[]>([]);
   const [skimBusy, setSkimBusy] = useState(false);
   const [relations, setRelations] = useState<{ nodes: { key: string; title: string; year?: number; url?: string }[]; edges: { relation: string; key: string }[] } | null>(null);
   const [versions, setVersions] = useState<{ version: number; date: string; title: string; url: string }[]>([]);
   const [relationBusy, setRelationBusy] = useState(false);
+  const [citationBusy, setCitationBusy] = useState(false);
   const upload = useRef<HTMLInputElement>(null),
     timer = useRef<ReturnType<typeof setTimeout> | null>(null),
     searchRef = useRef<HTMLTextAreaElement>(null),
-    sequence = useRef(0);
+    sequence = useRef(0),
+    compareController = useRef<AbortController | null>(null);
   const active = providers.find((m) => m.active);
   function toast(s: string) {
     tell(s);
@@ -398,16 +403,25 @@ export default function Home() {
   }
   async function compare() {
     if (compareIds.length < 2) return;
+    compareController.current?.abort();
+    const controller = new AbortController();
+    compareController.current = controller;
     setCompareBusy(true);
+    setCompareAnswer("");
+    setCompareSteps([]);
     try {
-      const result = await api<{ answer: string }>("/papers/compare", {
-        ids: compareIds,
-        question: compareQuestion,
-      });
-      setCompareAnswer(result.answer);
+      const result = await comparePapers(
+        compareIds,
+        compareQuestion,
+        controller.signal,
+        (step) => setCompareSteps((items) => [...items, step]),
+        (delta) => setCompareAnswer((value) => value + delta),
+      );
+      if (result?.answer) setCompareAnswer(result.answer);
     } catch (e) {
-      toast((e as Error).message);
+      if (!controller.signal.aborted) toast((e as Error).message);
     } finally {
+      if (compareController.current === controller) compareController.current = null;
       setCompareBusy(false);
     }
   }
@@ -441,6 +455,20 @@ export default function Home() {
       toast((e as Error).message);
     } finally {
       setSkimBusy(false);
+    }
+  }
+  async function copyCitation(format: "bibtex" | "ris") {
+    if (!record) return;
+    setCitationBusy(true);
+    try {
+      const response = await fetch(`/api/papers/${record.id}/citation?format=${format}`);
+      if (!response.ok) throw Error("引用导出失败");
+      await navigator.clipboard.writeText(await response.text());
+      toast(format === "bibtex" ? "BibTeX 已复制" : "RIS 已复制");
+    } catch (e) {
+      toast((e as Error).message);
+    } finally {
+      setCitationBusy(false);
     }
   }
   useEffect(() => {
@@ -546,6 +574,12 @@ export default function Home() {
             <p className="reason">
               <Sparkles />
               {work.reason}
+            </p>
+          )}
+          {local.trim() && work.search?.snippet && (
+            <p className="searchSnippet">
+              <Search />
+              {work.search.snippet}
             </p>
           )}
           {tab === 4 && (
@@ -964,10 +998,11 @@ export default function Home() {
                           比较选中论文（{compareIds.length}）
                         </button>
                       )}
-                      <a className="cycle" href="/api/export">
-                        <Download />
-                        导出文献库
-                      </a>
+                      <div className="exportLinks" aria-label="导出文献库">
+                        <a className="cycle" href="/api/export?format=json" download>JSON</a>
+                        <a className="cycle" href="/api/export?format=bibtex" download>BibTeX</a>
+                        <a className="cycle" href="/api/export?format=ris" download>RIS</a>
+                      </div>
                     </div>
                   </div>
                   <label className="localSearch">
@@ -1149,12 +1184,22 @@ export default function Home() {
                   placeholder="告诉 AI 你想比较什么…"
                 />
                 <div className="flex justify-end gap-2 mt-3">
-                  <button className="btn" onClick={() => modal(null)}>关闭</button>
-                  <button className="btn primary" disabled={compareBusy} onClick={compare}>
-                    {compareBusy ? <LoaderCircle className="spin" /> : <Sparkles />}
-                    {compareBusy ? "分析中…" : "开始比较"}
-                  </button>
+                  <button className="btn" onClick={() => { compareController.current?.abort(); modal(null); }}>关闭</button>
+                  {compareBusy ? (
+                    <button className="btn" onClick={() => compareController.current?.abort()}>
+                      <X /> 停止比较
+                    </button>
+                  ) : (
+                    <button className="btn primary" onClick={compare}>
+                      <Sparkles /> 开始比较
+                    </button>
+                  )}
                 </div>
+                {compareBusy && compareSteps.length > 0 && (
+                  <ol className="compareSteps">
+                    {compareSteps.map((step, index) => <li key={index}>{step}</li>)}
+                  </ol>
+                )}
                 {compareAnswer && (
                   <div className="compareAnswer markdown">
                     <Markdown remarkPlugins={[remarkGfm]}>{compareAnswer}</Markdown>
@@ -1227,6 +1272,16 @@ export default function Home() {
                     <button className="chipButton" onClick={() => follow("venue", current.venue)}>
                       <Bookmark /> 关注期刊 / 会议
                     </button>
+                  )}
+                  {record && (
+                    <>
+                      <button className="chipButton" disabled={citationBusy} onClick={() => copyCitation("bibtex")}>
+                        <Copy /> 复制 BibTeX
+                      </button>
+                      <a className="chipButton" href={`/api/papers/${record.id}/citation?format=ris`} download>
+                        <Download /> 下载 RIS
+                      </a>
+                    </>
                   )}
                 </div>
                 {(current.skim || record) && (

@@ -26,6 +26,7 @@ def backup(path):
         payload = {
             "version": 1,
             "papers": papers,
+            "ocr_pages": dump(db, store.OcrPage),
             "providers": dump(db, Provider),
             "calls": dump(db, Call),
             "recommendations": dump(db, Recommendations),
@@ -71,6 +72,8 @@ def restore(path):
                 if not dest.exists():
                     dest.write_bytes(data)
             db.add(Paper(**p))
+        for row in payload.get("ocr_pages", []):
+            db.add(store.OcrPage(**row))
     print("已恢复。")
 
 

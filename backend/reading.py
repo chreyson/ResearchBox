@@ -100,6 +100,7 @@ async def run(paper, target, req):
                 prompt,
                 "选区问答" if req.selection else "论文问答",
                 on_usage=collect_usage,
+                images=req.images,
             ):
                 reply_parts.append(piece)
                 yield event(delta=piece)

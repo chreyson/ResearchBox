@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import URL, create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from . import store
+from . import ocr, store
 
 router = APIRouter(prefix="/storage")
 
@@ -102,6 +102,8 @@ class Destination(BaseModel):
 
 
 def relocate(target):
+    if ocr.busy():
+        raise HTTPException(409, "请先停止本地 OCR 或等待识别完成")
     with store.DB() as db:
         if db.query(store.Paper).filter_by(status="downloading").first():
             raise HTTPException(409, "请等待 PDF 下载完成")

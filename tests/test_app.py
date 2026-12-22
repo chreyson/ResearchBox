@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import tempfile
 from pathlib import Path
@@ -34,11 +35,11 @@ def client():
     engine.dispose()
 
 
-def pdf():
+def pdf(lines=("Page one. We study light.", "Page two. Green is visible.")):
     stream = io.BytesIO()
     doc = Canvas(stream)
     doc.setTitle("Data analysis")
-    for line in ("Page one. We study light.", "Page two. Green is visible."):
+    for line in lines:
         doc.drawString(100, 700, line)
         doc.showPage()
     doc.save()
@@ -95,6 +96,54 @@ def test_paper_round_trip(client):
         c.post("/api/papers/upload", files={"file": ("oops.pdf", b"bad")}).status_code
         == 422
     )
+
+
+def test_ranked_library_search_and_citation_exports(client):
+    base = upload(client, pdf())
+    pid = base.rsplit("/", 1)[-1]
+    with DB.begin() as db:
+        from backend.store import Paper
+
+        row = db.get(Paper, pid)
+        row.info = {
+            **row.info,
+            "title": "Green light analysis",
+            "authors": ["Q Li", "A Smith"],
+            "doi": "10.1000/example",
+            "venue": "Example Journal",
+            "year": 2025,
+        }
+    client.post(base + "/notes", json={"notes": "important green result"})
+    result = client.get("/api/papers?q=green").json()
+    assert result and result[0]["id"] == pid
+    assert result[0]["search"]["snippet"]
+    bib = client.get(base + "/citation?format=bibtex")
+    assert bib.status_code == 200 and "@article{" in bib.text and "10.1000/example" in bib.text
+    ris = client.get("/api/export?format=ris")
+    assert ris.status_code == 200 and "TY  - JOUR" in ris.text and "Green light analysis" in ris.text
+
+
+def test_streaming_paper_compare(client, monkeypatch):
+    config(client)
+    first = upload(client, pdf())
+    second = upload(client, pdf(("Page one. We study dark.", "Page two. Blue is visible.")))
+
+    async def fake_stream(*args, **kwargs):
+        yield "比较表 [论文 1 p.999]\n"
+        yield "| 方法 | 相同 |\n"
+
+    monkeypatch.setattr("backend.ai.stream_model", fake_stream)
+    response = client.post(
+        "/api/papers/compare/stream",
+        json={
+            "ids": [first.rsplit("/", 1)[-1], second.rsplit("/", 1)[-1]],
+            "question": "比较方法",
+        },
+    )
+    assert response.status_code == 200
+    events = [json.loads(line) for line in response.text.splitlines() if line]
+    assert any(event.get("delta") for event in events)
+    assert events[-1]["message"]["answer"].startswith("比较表 [页码未核实]")
 
 
 def test_conversation_list_and_delete(client):

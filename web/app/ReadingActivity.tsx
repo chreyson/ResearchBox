@@ -9,6 +9,7 @@ export async function readPaper(
     selection: string;
     page: number;
     conversation_id: string;
+    images?: string[];
   },
   signal: AbortSignal,
   onStep: (step: ReadingStep) => void,

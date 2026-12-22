@@ -17,6 +17,11 @@ export type Work = {
   id?: string;
   skim?: Skim | null;
   links?: PaperLinks;
+  search?: {
+    score: number;
+    fields: string[];
+    snippet: string;
+  };
 };
 export type Mark = {
   id: string;
@@ -42,6 +47,7 @@ export type Chat = {
   question: string;
   answer: string;
   selection: string;
+  images?: string[];
   page: number;
   refs: number[];
   context_pages: number[];
@@ -150,6 +156,52 @@ export async function api<T>(
     throw Error(error.detail || "服务请求失败 " + r.status);
   }
   return r.json();
+}
+
+export type CompareEvent = {
+  step?: string;
+  delta?: string;
+  usage?: ModelUsage;
+  message?: { answer: string; papers: { id: string; title: string }[]; usage?: ModelUsage };
+  error?: string;
+};
+
+export async function comparePapers(
+  ids: string[],
+  question: string,
+  signal: AbortSignal,
+  onStep: (step: string) => void,
+  onDelta: (text: string) => void,
+): Promise<CompareEvent["message"]> {
+  const response = await fetch("/api/papers/compare/stream", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ids, question }),
+    signal,
+  });
+  if (!response.ok) {
+    throw Error((await response.json().catch(() => ({}))).detail || "比较请求失败");
+  }
+  if (!response.body) throw Error("未收到比较响应");
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += value;
+    let end;
+    while ((end = buffer.indexOf("\n")) !== -1) {
+      const line = buffer.slice(0, end);
+      buffer = buffer.slice(end + 1);
+      if (!line) continue;
+      const event = JSON.parse(line) as CompareEvent;
+      if (event.error) throw Error(event.error);
+      if (event.step) onStep(event.step);
+      if (event.delta) onDelta(event.delta);
+      if (event.message) return event.message;
+    }
+  }
+  throw Error("比较连接已中断，请重试");
 }
 export function same(a: Work, b: Work) {
   return Boolean(

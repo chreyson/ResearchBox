@@ -113,3 +113,16 @@ def test_cli_generic_api(monkeypatch, capsys):
     result = json.loads(capsys.readouterr().out)
     assert result["editable"] is True
     assert FakeClient.last.requests[-1][1].endswith("/api/storage")
+
+
+def test_cli_ocr(monkeypatch, capsys):
+    import researchbox_cli
+
+    monkeypatch.setattr(researchbox_cli.httpx, "Client", FakeClient)
+    for flag, verb in [("--status", "GET"), ("--install", "POST"), ("--stop", "DELETE")]:
+        assert main(["papers", "ocr", "scan", flag, "--json"]) == 0
+        assert json.loads(capsys.readouterr().out)["ok"]
+        method, url, kwargs = FakeClient.last.requests[-1]
+        assert method == verb and url.endswith("/api/papers/scan/ocr")
+        if verb == "POST":
+            assert kwargs["json"] == {"install": True, "retry_empty": False}

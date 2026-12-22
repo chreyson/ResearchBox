@@ -184,6 +184,13 @@ def build_parser() -> argparse.ArgumentParser:
     upload.add_argument("--paper-id", default="")
     download = paper_commands.add_parser("download", help="请求后台下载公开 PDF")
     download.add_argument("paper_id")
+    ocr = paper_commands.add_parser("ocr", help="本地 Tesseract 识别无文字层的 PDF 页面")
+    ocr.add_argument("paper_id")
+    actions = ocr.add_mutually_exclusive_group()
+    actions.add_argument("--status", action="store_true", help="查看进度与已识别页码")
+    actions.add_argument("--stop", action="store_true", help="当前页完成后停止")
+    ocr.add_argument("--install", action="store_true", help="按需下载官方中英文语言包")
+    ocr.add_argument("--retry-empty", action="store_true", help="同时重试未识别出文字的空页")
     pdf = paper_commands.add_parser("pdf", help="保存已存在的 PDF 到本地文件")
     pdf.add_argument("paper_id")
     pdf.add_argument("output", type=Path)
@@ -193,6 +200,7 @@ def build_parser() -> argparse.ArgumentParser:
     compare = commands.add_parser("compare", help="比较多篇已导入论文")
     compare.add_argument("paper_ids", nargs="+", metavar="PAPER_ID")
     compare.add_argument("--question", default="")
+    compare.add_argument("--stream", action="store_true", help="流式输出比较过程")
 
     read = commands.add_parser("read", help="流式 AI 阅读论文")
     read.add_argument("paper_id")
@@ -319,6 +327,11 @@ def run(args) -> Any:
                     )
             if args.papers_command == "download":
                 return client.json("POST", f"papers/{args.paper_id}/download")
+            if args.papers_command == "ocr":
+                path = f"papers/{args.paper_id}/ocr"
+                if args.status or args.stop:
+                    return client.json("DELETE" if args.stop else "GET", path)
+                return client.json("POST", path, json={"install": args.install, "retry_empty": args.retry_empty})
             if args.papers_command == "pdf":
                 response = client.request("GET", f"papers/{args.paper_id}/document")
                 args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -354,6 +367,20 @@ def run(args) -> Any:
             body = {"ids": args.paper_ids}
             if args.question:
                 body["question"] = args.question
+            if args.stream:
+                final = None
+                for event in client.stream_read("papers/compare/stream", body):
+                    if event.get("error"):
+                        raise CliError(str(event["error"]))
+                    if event.get("step") and not args.json:
+                        print(f"\n[{event['step']}]", flush=True)
+                    if event.get("delta") and not args.json:
+                        print(event["delta"], end="", flush=True)
+                    if event.get("message"):
+                        final = event["message"]
+                if not args.json:
+                    print()
+                return final if args.json else None
             return client.json("POST", "papers/compare", json=body, timeout=READ_TIMEOUT)
         if args.command == "conversations":
             path = f"papers/{args.paper_id}"

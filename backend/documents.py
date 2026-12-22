@@ -133,6 +133,14 @@ def from_link(url):
         return fallback.model_dump()
 
 
+def page_chunks(n, body):
+    return [
+        {"page": n, "offset": part.start(), "text": part[0]}
+        for part in re.finditer(r"[^\n](?:(?!\n\s*\n).){0,1199}", body, re.DOTALL)
+        if part[0].strip()
+    ]
+
+
 def extract(data):
     if not data.startswith(b"%PDF-"):
         raise ValueError("文件不是 PDF，请检查链接或上传本地 PDF")
@@ -160,9 +168,7 @@ def extract(data):
                     "Text unavailable on page %d (%s)", n, type(exc).__name__
                 )
                 continue
-            for part in re.finditer(r"[^\n](?:(?!\n\s*\n).){0,1199}", body, re.DOTALL):
-                if part[0].strip():
-                    chunks.append({"page": n, "offset": part.start(), "text": part[0]})
+            chunks.extend(page_chunks(n, body))
         meta = reader.metadata
         return count, chunks, (meta.title if meta else "") or ""
     except Exception as e:
@@ -200,10 +206,7 @@ def attach(data, name, pid=None):
             db.add(p)
         p.digest, p.count, p.chunks = digest, count, chunks
         p.index_text = "\n".join(c["text"] for c in chunks)
-        p.status, p.error = (
-            "ready",
-            "" if chunks else "没有文本层，扫描件暂不支持 AI 阅读。",
-        )
+        p.status, p.error = "ready", ""
         try:
             db.flush()
             tmp.write_bytes(data)

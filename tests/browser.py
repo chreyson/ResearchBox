@@ -106,6 +106,7 @@ def exercise(url, model_url, data, target):
             page.locator(".providerModal").screenshot(path="tmp/settings.png")
         page.get_by_title("关闭").click()
         page.get_by_text("AI 搜索", exact=True).click()
+        expect(page.get_by_label("切换模型")).to_be_visible()
         page.get_by_label("切换模型").click()
         expect(page.locator(".modelGroup")).to_have_count(2)
         page.get_by_placeholder("搜索厂商或模型").fill("second")
@@ -204,6 +205,11 @@ def exercise(url, model_url, data, target):
         ).to_be_attached()
         page.get_by_title("返回", exact=True).click()
         page.locator(".localSearch input").fill("Green is visible")
+        # The weighted search also returns the other title containing "green".
+        # Check the top-ranked full-text hit, then narrow to a unique body term.
+        expect(page.locator(".searchSnippet").first).to_contain_text("Green is visible")
+        expect(page.locator(".paperName").first).to_have_text("Data analysis")
+        page.locator(".localSearch input").fill("visible")
         expect(page.locator(".rowPaper")).to_have_count(1)
         expect(page.locator(".paperName")).to_have_text("Data analysis")
         page.get_by_title("从文献库删除").click()

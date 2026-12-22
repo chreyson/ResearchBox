@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import type { PDFDocumentProxy, TextLayer, RenderTask } from "pdfjs-dist";
 import Markdown from "react-markdown";
 import { ModelPicker } from "./Settings";
@@ -15,6 +22,8 @@ import {
   Download,
   Highlighter,
   LoaderCircle,
+  Mic,
+  MicOff,
   Minus,
   Search,
   ScanText,
@@ -22,13 +31,42 @@ import {
   Sparkles,
   Trash2,
   X,
+  Copy,
+  RotateCcw,
+  Quote,
   NotebookPen,
   MessageSquarePlus,
 } from "lucide-react";
 import { readPaper, ReadingActivity } from "./ReadingActivity";
+import { paintOcr, useOcr, type OcrBox } from "./Ocr";
 import { api, Chat, ModelUsage, ReadingStep, Mark, Paper, Provider } from "./lib";
 
 type Pdf = typeof import("pdfjs-dist");
+type SpeechRecognitionResultLike = {
+  isFinal: boolean;
+  0?: { transcript?: string };
+};
+type SpeechRecognitionEventLike = Event & {
+  results: ArrayLike<SpeechRecognitionResultLike>;
+};
+type SpeechRecognitionLike = {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((event: Event & { error?: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+};
+type SpeechRecognitionConstructor = new () => SpeechRecognitionLike;
+declare global {
+  interface Window {
+    SpeechRecognition?: SpeechRecognitionConstructor;
+    webkitSpeechRecognition?: SpeechRecognitionConstructor;
+  }
+}
 type Conversation = { id: string; title: string; messages: Chat[]; lastIndex: number };
 function newConversationId() {
   return "chat-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -58,7 +96,16 @@ type Props = {
   refresh: () => Promise<void>;
 };
 type Selection = Mark & { left: number; top: number };
+type ImageAttachment = { id: string; data: string };
 const noteCardKeys = ["结论", "方法", "数据集", "局限", "我的想法"] as const;
+const defaultSideWidth = 430;
+const minSideWidth = 320;
+function sideWidthLimit() {
+  return Math.max(minSideWidth, Math.min(720, Math.floor(window.innerWidth * 0.58)));
+}
+function clampSideWidth(value: number) {
+  return Math.round(Math.max(minSideWidth, Math.min(sideWidthLimit(), value)));
+}
 type NoteCards = Record<(typeof noteCardKeys)[number], string>;
 function parseNoteCards(notes: string): NoteCards {
   const result = Object.fromEntries(noteCardKeys.map((key) => [key, ""])) as NoteCards;
@@ -84,8 +131,45 @@ function replaceNoteCards(notes: string, cards: NoteCards) {
   freeform = freeform.trim();
   return freeform ? `${freeform}\n\n${writeNoteCards(cards)}` : writeNoteCards(cards);
 }
+function readImage(file: File) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("无法读取图片"));
+    reader.onload = () => {
+      const source = String(reader.result || "");
+      const image = new Image();
+      image.onerror = () => resolve(source);
+      image.onload = () => {
+        const max = 1600;
+        const scale = Math.min(1, max / Math.max(image.naturalWidth, image.naturalHeight));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+        const context = canvas.getContext("2d");
+        if (!context) return resolve(source);
+        context.fillStyle = "#ffffff";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL("image/jpeg", 0.82));
+      };
+      image.src = source;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+function ImageStrip({ images, className = "" }: { images?: string[]; className?: string }) {
+  if (!images?.length) return null;
+  return (
+    <div className={`imageStrip ${className}`.trim()}>
+      {images.map((image, index) => (
+        <img key={`${index}-${image.slice(0, 24)}`} src={image} alt={`附图 ${index + 1}`} />
+      ))}
+    </div>
+  );
+}
 function Sheet({
   pdf,
+  ocrUrl,
   doc,
   num,
   width,
@@ -95,6 +179,7 @@ function Sheet({
   onMark,
 }: {
   pdf: Pdf;
+  ocrUrl?: string;
   doc: PDFDocumentProxy;
   num: number;
   width: number;
@@ -104,6 +189,7 @@ function Sheet({
   onMark: () => void;
 }) {
   const root = useRef<HTMLDivElement>(null),
+    boxes = useRef<OcrBox[] | null>(null),
     canvas = useRef<HTMLCanvasElement>(null),
     layer = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(false),
@@ -122,12 +208,14 @@ function Sheet({
     if (!near) {
       cv.width = cv.height = 1;
       el.replaceChildren();
+      boxes.current = null;
       return;
     }
     let disposed = false,
       render: RenderTask | undefined,
       text: TextLayer | undefined;
     async function paint() {
+      fail("");
       const page = await doc.getPage(num);
       if (disposed) return;
       const scale = width / page.getViewport({ scale: 1 }).width;
@@ -143,6 +231,16 @@ function Sheet({
         viewport,
         transform: [dpr, 0, 0, dpr, 0, 0],
       });
+      if (ocrUrl) {
+        const [, data] = await Promise.all([
+          render.promise,
+          boxes.current || api<OcrBox[]>(ocrUrl),
+        ]);
+        if (disposed) return;
+        boxes.current = data;
+        paintOcr(el, data, viewport.width, viewport.height, term);
+        return;
+      }
       text = new pdf.TextLayer({
         container: el,
         textContentSource: page.streamTextContent(),
@@ -164,7 +262,7 @@ function Sheet({
       render?.cancel();
       text?.cancel();
     };
-  }, [doc, pdf, num, width, near, term]);
+  }, [doc, pdf, num, width, near, term, ocrUrl]);
   function pick() {
     const s = window.getSelection();
     if (!s || !s.rangeCount || !s.toString().trim()) {
@@ -272,6 +370,8 @@ export default function Reader({
 }: Props) {
   const base = "/papers/" + p.id,
     active = providers.find((m) => m.active);
+  const ocr = useOcr(base);
+  const recognized = new Set(ocr.status?.recognized);
   const [loaded, setDoc] = useState<{ pdf: Pdf; doc: PDFDocumentProxy } | null>(
       null,
     ),
@@ -279,6 +379,8 @@ export default function Reader({
     [page, change] = useState(p.page),
     [width, resize] = useState(730),
     [scale, zoom] = useState(1);
+  const [sideWidth, setSideWidth] = useState(defaultSideWidth),
+    [resizingSide, setResizingSide] = useState(false);
   const [sel, select] = useState<Selection | null>(null),
     [quote, cite] = useState<Mark | null>(null),
     [marks, mark] = useState(p.marks),
@@ -299,12 +401,17 @@ export default function Reader({
     [term, match] = useState(""),
     [hits, results] = useState<number[]>([]),
     [index, move] = useState(0);
-  const [questionSent, sent] = useState({ text: "", selection: "" });
+  const [questionSent, sent] = useState({ text: "", selection: "", page: p.page, images: [] as string[] });
+  const [attachments, setAttachments] = useState<ImageAttachment[]>([]);
   const [steps, progress] = useState<ReadingStep[]>([]);
   const [liveUsage, setLiveUsage] = useState<ModelUsage | undefined>();
   const [problem, report] = useState("");
   const [draft, setDraft] = useState("");
+  const [listening, setListening] = useState(false);
   const controller = useRef<AbortController | null>(null);
+  const speech = useRef<SpeechRecognitionLike | null>(null);
+  const sideWidthRef = useRef(sideWidth);
+  const resizingSideRef = useRef(false);
   const conversations = conversationGroups(allHistory);
   const currentConversation =
     conversations.find((item) => item.id === conversationId) || {
@@ -314,6 +421,62 @@ export default function Reader({
       lastIndex: -1,
     };
   const history = currentConversation.messages;
+  useEffect(() => () => speech.current?.abort(), []);
+  useEffect(() => {
+    const saved = Number(window.localStorage.getItem("researchbox.reader.sideWidth"));
+    if (Number.isFinite(saved) && saved > 0) {
+      const next = clampSideWidth(saved);
+      sideWidthRef.current = next;
+      setSideWidth(next);
+    }
+  }, []);
+  useEffect(() => {
+    const onMove = (event: globalThis.PointerEvent) => {
+      if (!resizingSideRef.current) return;
+      const next = clampSideWidth(window.innerWidth - event.clientX);
+      sideWidthRef.current = next;
+      setSideWidth(next);
+    };
+    const onUp = () => {
+      if (!resizingSideRef.current) return;
+      resizingSideRef.current = false;
+      setResizingSide(false);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      window.localStorage.setItem(
+        "researchbox.reader.sideWidth",
+        String(sideWidthRef.current),
+      );
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+  }, []);
+  function beginSideResize(event: ReactPointerEvent<HTMLDivElement>) {
+    if (window.innerWidth <= 760) return;
+    event.preventDefault();
+    resizingSideRef.current = true;
+    setResizingSide(true);
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+  }
+  function nudgeSideWidth(delta: number) {
+    const next = clampSideWidth(sideWidthRef.current + delta);
+    sideWidthRef.current = next;
+    setSideWidth(next);
+    window.localStorage.setItem("researchbox.reader.sideWidth", String(next));
+  }
+  function resetSideWidth() {
+    sideWidthRef.current = defaultSideWidth;
+    setSideWidth(defaultSideWidth);
+    window.localStorage.removeItem("researchbox.reader.sideWidth");
+  }
   useEffect(() => () => controller.current?.abort(), []);
   useEffect(() => {
     if (stage === "inbox") {
@@ -345,7 +508,7 @@ export default function Reader({
   }, [page, p.count]);
   const scroll = useRef<HTMLDivElement>(null),
     input = useRef<HTMLTextAreaElement>(null),
-    bottom = useRef<HTMLDivElement>(null),
+    chatPane = useRef<HTMLDivElement>(null),
     want = useRef(p.page),
     prev = useRef<string | null>(p.notes),
     writes = useRef(Promise.resolve());
@@ -380,9 +543,12 @@ export default function Reader({
         if (!disposed) setDoc({ pdf, doc });
       })
       .catch(() => fail("无法打开此 PDF，可尝试下载原文。"));
-    const obs = new ResizeObserver((entries) =>
-      resize(Math.max(310, Math.min(1000, entries[0].contentRect.width - 40))),
-    );
+    const obs = new ResizeObserver(([entry]) => {
+      const available = entry.contentRect.width;
+      // Drop the extra page gutters before clipping a narrow PDF column.
+      const gutters = Math.min(40, Math.max(0, available - 310));
+      resize(Math.max(1, Math.min(1000, available - gutters)));
+    });
     obs.observe(scroll.current!);
     return () => {
       disposed = true;
@@ -417,8 +583,10 @@ export default function Reader({
     }
   }
   useEffect(() => {
-    bottom.current?.scrollIntoView({ block: "end" });
-  }, [history, tab, busy, steps, problem]);
+    const pane = chatPane.current;
+    if (pane && (history.length || busy || problem))
+      pane.scrollTop = pane.scrollHeight;
+  }, [conversationId, history.length, tab, busy, steps, draft, problem]);
   function saveNote(text: string) {
     if (prev.current === text) return;
     prev.current = text;
@@ -472,8 +640,16 @@ export default function Reader({
       toast((e as Error).message);
     }
   }
-  async function ask(question: string, source: Mark | null = quote) {
+  async function ask(
+    question: string,
+    source: Mark | null = quote,
+    imagePayload = attachments.map((item) => item.data),
+  ) {
     if (!question.trim() || busy) return;
+    if (ocr.status && ocr.status.pending + ocr.status.empty.length === p.count && !recognized.size) {
+      toast("暂无可读正文，请先完成本地 OCR");
+      return;
+    }
     if (!active) {
       go(0);
       select(null);
@@ -485,10 +661,11 @@ export default function Reader({
     const request = new AbortController();
     controller.current = request;
     report("");
-    sent({ text: question, selection: source?.text || "" });
+    sent({ text: question, selection: source?.text || "", page: source?.page || page, images: imagePayload });
     progress([]);
     setLiveUsage(undefined);
     setDraft("");
+    setAttachments([]);
     wait(true);
     type("");
     cite(null);
@@ -503,6 +680,7 @@ export default function Reader({
           page: source?.page || page,
           selection: source?.text || "",
           conversation_id: conversationId,
+          images: imagePayload,
         },
         request.signal,
         (item) => progress((list) => [...list, item]),
@@ -519,9 +697,58 @@ export default function Reader({
       );
       type(question);
       cite(source);
+      setAttachments(imagePayload.map((data, index) => ({ id: `${Date.now()}-${index}`, data })));
     } finally {
       controller.current = null;
       wait(false);
+    }
+  }
+  function toggleVoiceInput() {
+    if (busy) return;
+    if (listening) {
+      speech.current?.stop();
+      return;
+    }
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Recognition) {
+      toast("当前浏览器不支持语音输入，请使用最新版 Chrome 或 Edge");
+      return;
+    }
+    const recognition = new Recognition();
+    const initial = q;
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.lang = "zh-CN";
+    recognition.onresult = (event) => {
+      let transcript = "";
+      for (let index = 0; index < event.results.length; index += 1) {
+        transcript += event.results[index]?.[0]?.transcript || "";
+      }
+      const prefix = initial && !/\s$/.test(initial) ? `${initial} ` : initial;
+      type((prefix + transcript).slice(0, 4000));
+    };
+    recognition.onerror = (event) => {
+      if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+        toast("麦克风权限被拒绝，请在浏览器地址栏允许麦克风访问");
+      } else if (event.error !== "no-speech" && event.error !== "aborted") {
+        toast("语音识别失败，请重试");
+      }
+      setListening(false);
+      speech.current = null;
+    };
+    recognition.onend = () => {
+      setListening(false);
+      speech.current = null;
+    };
+    speech.current = recognition;
+    setListening(true);
+    input.current?.focus();
+    try {
+      recognition.start();
+    } catch {
+      setListening(false);
+      speech.current = null;
+      toast("语音输入无法启动，请重试");
     }
   }
   function startConversation() {
@@ -568,6 +795,31 @@ export default function Reader({
     go(2);
     toast("已加入笔记");
   }
+  function retrySent() {
+    if (!questionSent.text || busy) return;
+    const source = questionSent.selection
+      ? { id: "retry", page: questionSent.page, text: questionSent.selection, rects: [], comment: "" }
+      : null;
+    ask(questionSent.text, source, questionSent.images);
+  }
+  async function copyAnswer(answer: string) {
+    try {
+      await navigator.clipboard.writeText(answer);
+      toast("回答已复制");
+    } catch {
+      toast("复制失败，请手动选择文本");
+    }
+  }
+  async function copyCitation() {
+    try {
+      const response = await fetch(`/api${base}/citation?format=bibtex`);
+      if (!response.ok) throw Error("引用导出失败");
+      await navigator.clipboard.writeText(await response.text());
+      toast("BibTeX 已复制");
+    } catch (e) {
+      toast((e as Error).message);
+    }
+  }
   function updateNoteCard(key: (typeof noteCardKeys)[number], value: string) {
     const next = { ...noteCards, [key]: value };
     setNoteCards(next);
@@ -583,7 +835,7 @@ export default function Reader({
       toast((e as Error).message);
     }
   }
-  async function lookup(value: string) {
+  async function lookup(value: string, background = false) {
     match(value);
     if (!value) {
       results([]);
@@ -597,6 +849,10 @@ export default function Reader({
         )
         .filter(Boolean);
       results(list);
+      if (background) {
+        move(Math.max(0, list.indexOf(page)));
+        return;
+      }
       move(0);
       if (list.length) jump(list[0]);
       else toast("未找到匹配文本");
@@ -610,6 +866,15 @@ export default function Reader({
     move(i);
     jump(hits[i]);
   }
+  const lastRecognized = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (!ocr.status) return;
+    if (lastRecognized.current !== undefined && recognized.size > lastRecognized.current) {
+      setSkimData(null);
+      if (term) lookup(term, true);
+    }
+    lastRecognized.current = recognized.size;
+  }, [ocr.status]);
   return (
     <div
       className="reader"
@@ -637,6 +902,17 @@ export default function Reader({
           download={p.title + ".pdf"}
         >
           <Download />
+        </a>
+        <button title="复制 BibTeX" className="icon" onClick={copyCitation}>
+          <Quote />
+        </button>
+        <a
+          title="下载 RIS"
+          className="icon"
+          href={`/api${base}/citation?format=ris`}
+          download
+        >
+          <Copy />
         </a>
         <button
           className={"btn readerDone " + (stage === "done" ? "saved" : "")}
@@ -707,7 +983,9 @@ export default function Reader({
             >
               <Search />
             </button>
+            {ocr.toggle}
           </div>
+          {ocr.panel}
           {search && (
             <form
               className="find"
@@ -738,6 +1016,7 @@ export default function Reader({
                 <Sheet
                   key={i}
                   pdf={loaded.pdf}
+                  ocrUrl={recognized.has(i + 1) ? base + "/ocr/" + (i + 1) : undefined}
                   doc={loaded.doc}
                   num={i + 1}
                   width={Math.floor(width * scale)}
@@ -754,7 +1033,49 @@ export default function Reader({
             )}
           </div>
         </div>
-        <section className="side">
+        <div
+          className={"sideResizeHandle" + (resizingSide ? " active" : "")}
+          role="separator"
+          aria-label="调整 AI 侧栏宽度"
+          aria-orientation="vertical"
+          aria-valuemin={minSideWidth}
+          aria-valuemax={sideWidthLimit()}
+          aria-valuenow={sideWidth}
+          tabIndex={0}
+          title="拖动调整侧栏宽度，双击恢复默认宽度"
+          onPointerDown={beginSideResize}
+          onDoubleClick={resetSideWidth}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowLeft") {
+              event.preventDefault();
+              nudgeSideWidth(24);
+            } else if (event.key === "ArrowRight") {
+              event.preventDefault();
+              nudgeSideWidth(-24);
+            } else if (event.key === "Home") {
+              event.preventDefault();
+              sideWidthRef.current = minSideWidth;
+              setSideWidth(minSideWidth);
+              window.localStorage.setItem(
+                "researchbox.reader.sideWidth",
+                String(minSideWidth),
+              );
+            } else if (event.key === "End") {
+              event.preventDefault();
+              const next = sideWidthLimit();
+              sideWidthRef.current = next;
+              setSideWidth(next);
+              window.localStorage.setItem(
+                "researchbox.reader.sideWidth",
+                String(next),
+              );
+            }
+          }}
+        />
+        <section
+          className="side"
+          style={{ "--reader-side-width": `${sideWidth}px` } as CSSProperties}
+        >
           <div className="sideTabs">
             {["AI 对话", "速读", "笔记", "高亮"].map((s, i) => {
               const I = [Sparkles, ScanText, NotebookPen, Highlighter][i];
@@ -868,7 +1189,7 @@ export default function Reader({
                   )}
                 </div>
               )}
-              <div className="chatScroll">
+              <div className="chatScroll" ref={chatPane}>
                 {p.error && <p className="warning">{p.error}</p>}
                 {!history.length && !busy && (
                   <div className="intro">
@@ -891,6 +1212,7 @@ export default function Reader({
                   <div className="turn" key={i}>
                     <div className="userMsg">
                       {m.selection && <blockquote>{m.selection}</blockquote>}
+                      <ImageStrip images={m.images} />
                       {m.question}
                     </div>
                     <b>
@@ -938,6 +1260,22 @@ export default function Reader({
                         <NotebookPen />
                         加入笔记
                       </button>
+                      <button className="saveAnswer" onClick={() => copyAnswer(m.answer)}>
+                        <Copy />
+                        复制回答
+                      </button>
+                      <button
+                        className="saveAnswer"
+                        onClick={() => {
+                          const source = m.selection
+                            ? { id: "retry", page: m.page, text: m.selection, rects: [], comment: "" }
+                            : null;
+                          ask(m.question, source, m.images || []);
+                        }}
+                      >
+                        <RotateCcw />
+                        重新回答
+                      </button>
                     </div>
                   </div>
                 ))}
@@ -949,6 +1287,7 @@ export default function Reader({
                           {questionSent.selection.slice(0, 180)}
                         </blockquote>
                       )}
+                      <ImageStrip images={questionSent.images} />
                       {questionSent.text}
                     </div>
                     <ReadingActivity
@@ -962,11 +1301,13 @@ export default function Reader({
                   </div>
                 )}
                 {!busy && problem && (
-                  <p className="warning" role="alert">
-                    {problem}
-                  </p>
+                  <div className="warningBox" role="alert">
+                    <p className="warning">{problem}</p>
+                    <button className="btn" onClick={retrySent} disabled={!questionSent.text}>
+                      <RotateCcw /> 重新尝试
+                    </button>
+                  </div>
                 )}
-                <div ref={bottom} />
               </div>
               <div className="composer">
                 {quote && (
@@ -977,6 +1318,22 @@ export default function Reader({
                     {quote.text.slice(0, 180)}
                   </blockquote>
                 )}
+                {attachments.length > 0 && (
+                  <div className="composerImages">
+                    {attachments.map((item, index) => (
+                      <div className="composerImage" key={item.id}>
+                        <img src={item.data} alt={`待发送图片 ${index + 1}`} />
+                        <button
+                          type="button"
+                          title="移除图片"
+                          onClick={() => setAttachments((current) => current.filter((value) => value.id !== item.id))}
+                        >
+                          <X />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <textarea
                   ref={input}
                   placeholder="向这篇论文提问…"
@@ -984,6 +1341,32 @@ export default function Reader({
                   maxLength={4000}
                   disabled={busy}
                   onChange={(e) => type(e.target.value)}
+                  onPaste={(event) => {
+                    const files = Array.from(event.clipboardData.items)
+                      .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
+                      .map((item) => item.getAsFile())
+                      .filter((file): file is File => Boolean(file));
+                    if (!files.length) return;
+                    event.preventDefault();
+                    const available = Math.max(0, 3 - attachments.length);
+                    if (!available) {
+                      toast("最多附加 3 张图片");
+                      return;
+                    }
+                    void Promise.all(files.slice(0, available).map(readImage))
+                      .then((images) => {
+                        const accepted = images.filter((image) => image.length <= 3_000_000);
+                        if (!accepted.length) {
+                          toast("图片过大，请换一张图片");
+                          return;
+                        }
+                        setAttachments((current) => [
+                          ...current,
+                          ...accepted.map((data, index) => ({ id: `${Date.now()}-${index}`, data })),
+                        ]);
+                      })
+                      .catch((error) => toast((error as Error).message));
+                  }}
                   onKeyDown={(e) => {
                     if (
                       !e.nativeEvent.isComposing &&
@@ -996,13 +1379,26 @@ export default function Reader({
                   }}
                 />
                 <div className="flex justify-between items-center">
-                  <ModelPicker
-                    disabled={busy}
-                    providers={providers}
-                    refresh={refresh}
-                    toast={toast}
-                    settings={settings}
-                  />
+                  <div className="composerTools">
+                    <ModelPicker
+                      disabled={busy}
+                      providers={providers}
+                      refresh={refresh}
+                      toast={toast}
+                      settings={settings}
+                    />
+                    <button
+                      type="button"
+                      className={`voiceInput${listening ? " listening" : ""}`}
+                      title={listening ? "停止语音输入" : "语音输入"}
+                      aria-label={listening ? "停止语音输入" : "语音输入"}
+                      aria-pressed={listening}
+                      disabled={busy}
+                      onClick={toggleVoiceInput}
+                    >
+                      {listening ? <MicOff /> : <Mic />}
+                    </button>
+                  </div>
                   {busy ? (
                     <button
                       className="submit stopReading"

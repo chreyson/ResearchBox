@@ -72,8 +72,18 @@ export function ModelPicker({
       ...(up ? { bottom: innerHeight - r.top + 8 } : { top: r.bottom + 8 }),
     });
   }
+  const isOpen = !!position;
   useEffect(() => {
-    if (!position) return;
+    if (!isOpen) return;
+    panel.current?.querySelector("input")?.focus({ preventScroll: true });
+    // Layout shifts can emit a scroll event just as the popup opens.
+    // Follow the trigger until it leaves the viewport.
+    function follow(e: Event) {
+      if (!button.current || panel.current?.contains(e.target as Node)) return;
+      const rect = button.current.getBoundingClientRect();
+      if (rect.bottom <= 0 || rect.top >= innerHeight) close();
+      else open();
+    }
     function outside(e: Event) {
       if (
         !panel.current?.contains(e.target as Node) &&
@@ -83,15 +93,15 @@ export function ModelPicker({
     }
     document.addEventListener("pointerdown", outside);
     document.addEventListener("focusin", outside);
-    document.addEventListener("scroll", outside, true);
+    document.addEventListener("scroll", follow, true);
     window.addEventListener("resize", close);
     return () => {
       document.removeEventListener("pointerdown", outside);
       document.removeEventListener("focusin", outside);
-      document.removeEventListener("scroll", outside, true);
+      document.removeEventListener("scroll", follow, true);
       window.removeEventListener("resize", close);
     };
-  }, [position]);
+  }, [isOpen]);
   async function activate(
     id: string,
     model: string,
@@ -186,7 +196,6 @@ export function ModelPicker({
             <label className="filterModels">
               <Search />
               <input
-                autoFocus
                 placeholder="搜索厂商或模型"
                 value={filter}
                 onChange={(e) => search(e.target.value)}

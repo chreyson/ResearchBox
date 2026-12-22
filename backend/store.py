@@ -81,7 +81,7 @@ class Paper(Base):
             self.info,
             id=self.id,
             status=self.status,
-            error=self.error,
+            error="" if self.error == "没有文本层，扫描件暂不支持 AI 阅读。" else self.error,
             updated=self.updated,
             queued=self.queued,
             favorite=self.favorite,
@@ -94,6 +94,16 @@ class Paper(Base):
             out.update(notes=self.notes, marks=self.marks, history=self.history)
             out["skim"] = self.skim
         return out
+
+
+class OcrPage(Base):
+    """Coordinates are only fetched when a scanned page enters the viewport."""
+
+    __tablename__ = "ocr_pages"
+    paper_id: Mapped[str] = col(primary_key=True)
+    page: Mapped[int] = col(primary_key=True)
+    boxes: Mapped[list] = col(JSON, deferred=True)
+    empty: Mapped[bool] = col(default=False)
 
 
 class Provider(Base):
